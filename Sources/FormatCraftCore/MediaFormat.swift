@@ -33,7 +33,8 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
     case svg, ico, icns, jpg, apng, png, heic, webp, avif, tiff, bmp, raw, psd
     case srt, ass, vtt, lrc
     // 文档
-    case md, html, pdf, docx, xlsx, pptx, doc, xls, ppt
+    case txt, md, html, pdf, docx, xlsx, pptx, doc, xls, ppt
+    case searchablePDF
 
     public var id: String { rawValue }
 
@@ -43,13 +44,14 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
         case .mp3, .m4a, .wav, .aac, .flac, .ape, .ogg, .opus, .aiff, .wma, .amr: return .audio
         case .srt, .ass, .vtt, .lrc: return .subtitle
         case .svg, .ico, .icns, .jpg, .apng, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
-        case .md, .html, .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
+        case .txt, .searchablePDF, .md, .html, .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
         }
     }
 
     /// 可识别的文件扩展名（小写）。第一个为输出时使用的扩展名。
     public var fileExtensions: [String] {
         switch self {
+        case .searchablePDF: return ["pdf"]
         case .md: return ["md", "markdown", "mdown"]
         case .html: return ["html", "htm"]
         case .jpg: return ["jpg", "jpeg", "jpe"]
@@ -68,6 +70,7 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
 
     public var displayName: String {
         switch self {
+        case .searchablePDF: return "可搜索 PDF"
         case .m4a: return "M4A (AAC)"
         case .raw: return "RAW"
         case .heic: return "HEIC"
@@ -82,6 +85,6 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
     public static func detect(_ url: URL) -> MediaFormat? {
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty else { return nil }
-        return allCases.first { $0.fileExtensions.contains(ext) }
+        return allCases.first { $0 != .searchablePDF && $0.fileExtensions.contains(ext) }
     }
 }

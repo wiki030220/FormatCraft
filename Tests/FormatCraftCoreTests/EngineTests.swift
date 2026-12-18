@@ -330,3 +330,67 @@ extension EngineTests {
         } catch ConversionError.failed(let reason) { XCTAssertTrue(reason.contains("OCR")) }
     }
 }
+
+extension EngineTests {
+    func testVisionOCRAndSearchLayer() async throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 1200, height: 500, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 1200, height: 500))
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 72, nil)
+        for (i, value) in ["Document Search", "中文文字识别"].enumerated() {
+            ctx.textPosition = CGPoint(x: 100, y: 310 - i * 160)
+            let line = NSAttributedString(string: value, attributes: [.font: font])
+            CTLineDraw(CTLineCreateWithAttributedString(line), ctx)
+        }
+        let input = dir.appendingPathComponent("scan.png")
+        try ImageLoader.write(XCTUnwrap(ctx.makeImage()), to: input, type: .png)
+        let txt = try await convert([input], .txt)[0]
+        let result = try String(contentsOf: txt, encoding: .utf8)
+        XCTAssertTrue(result.contains("Search"), result)
+        XCTAssertTrue(result.contains("中文"), result)
+
+        let scan = try await convert([input], .pdf)[0]
+        let original = try ApplePDFEngine.openPDF(scan)
+        XCTAssertTrue((original.string ?? "").isEmpty)
+        let pdf = try await convert([scan], .searchablePDF)[0]
+        XCTAssertEqual(MediaFormat.detect(pdf), .pdf)
+        let doc = try ApplePDFEngine.openPDF(pdf)
+        let page = try XCTUnwrap(doc.page(at: 0))
+        XCTAssertEqual(page.bounds(for: .mediaBox).size, CGSize(width: 600, height: 250))
+        XCTAssertFalse(doc.findString("Search", withOptions: []).isEmpty, doc.string ?? "")
+        XCTAssertTrue(doc.string?.contains("中文") == true, doc.string ?? "")
+        let before = try ApplePDFEngine.render(XCTUnwrap(original.page(at: 0)), scale: 1)
+        let after = try ApplePDFEngine.render(page, scale: 1)
+        let a = try XCTUnwrap(before.dataProvider?.data) as Data
+        let b = try XCTUnwrap(after.dataProvider?.data) as Data
+        XCTAssertEqual(a, b, "不可见文字层不应改变页面外观")
+        let merged = try await convert([input, input], .searchablePDF)[0]
+        let pages = try ApplePDFEngine.openPDF(merged)
+        XCTAssertEqual(pages.pageCount, 2)
+        XCTAssertEqual(pages.findString("Search", withOptions: []).count, 2)
+    }
+
+    func testOCRExistingTextAndBlankScan() async throws {
+        XCTAssertTrue(registry.targets(for: .pdf).contains(.searchablePDF))
+        XCTAssertTrue(registry.targets(for: .jpg).contains(.txt))
+        XCTAssertNil(registry.engine(for: [.docx], target: .txt))
+        let pdf = try makePDF(pages: 2)
+        let txt = try await convert([pdf], .txt)[0]
+        XCTAssertEqual(try String(contentsOf: txt, encoding: .utf8), "Hello Page 1\n\nHello Page 2")
+        let copy = try await convert([pdf], .searchablePDF)[0]
+        let doc = try ApplePDFEngine.openPDF(copy)
+        XCTAssertEqual(doc.findString("Hello", withOptions: []).count, 2)
+        var options = ConversionOptions()
+        options.ocrForceAllPages = true
+        let forced = try await convert([pdf], .searchablePDF, options)[0]
+        let reread = try ApplePDFEngine.openPDF(forced)
+        XCTAssertEqual(reread.findString("Hello", withOptions: []).count, 2, reread.string ?? "")
+        let blank = try makeImage("blank.png", type: .png)
+        do {
+            _ = try await convert([blank], .txt)
+            XCTFail("无文字图片不应生成空文件")
+        } catch ConversionError.failed(let reason) { XCTAssertTrue(reason.contains("未识别")) }
+    }
+}

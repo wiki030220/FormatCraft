@@ -189,7 +189,7 @@ public struct ApplePDFEngine: ConversionEngine {
             pages.append(text.components(separatedBy: .newlines))
         }
         if pages.allSatisfy({ $0.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }) {
-            throw ConversionError.failed("这个 PDF 没有可提取的文字（可能是扫描件）。扫描件转文字需要 OCR，将在后续版本支持。")
+            throw ConversionError.failed("这个 PDF 没有可提取的文字（可能是扫描件）。请先导出可搜索 PDF，再转为 Word。")
         }
         let out = OutputLocator.uniqueURL(in: request.outputDirectory, baseName: request.baseName, ext: "docx")
         progress(0.9, "生成 DOCX")

@@ -146,7 +146,7 @@ final class AppState: ObservableObject {
     func mergeImagesToPDF() {
         let images = mergeableImages
         guard images.count >= 2 else { return }
-        let job = Job(inputs: images.map { $0.inputs[0] }, source: images[0].source, targets: [.pdf], target: .pdf)
+        let job = Job(inputs: images.map { $0.inputs[0] }, source: images[0].source, targets: [.pdf, .searchablePDF], target: .pdf)
         jobs.insert(job, at: 0)
         selection = job.id
     }

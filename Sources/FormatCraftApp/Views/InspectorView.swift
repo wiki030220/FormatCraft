@@ -15,7 +15,9 @@ struct InspectorView: View {
                 header
                 Divider()
                 Group {
-                    if job.source == .md || t == .md {
+                    if t == .txt || t == .searchablePDF {
+                        ocrSettings
+                    } else if job.source == .md || t == .md {
                         markdownInfo
                     } else if t.category == .subtitle {
                         Section2("字幕输出") {
@@ -85,6 +87,28 @@ struct InspectorView: View {
     }
 
     // MARK: 各类设置
+
+    var ocrSettings: some View {
+        Section2("文字识别 · OCR") {
+            Text("中文与英文 · 本机识别")
+            if job.source == .pdf {
+                Toggle("重新识别全部页面", isOn: o.ocrForceAllPages)
+                if job.options.ocrForceAllPages {
+                    Note(t == .txt ? "逐页识别画面中的文字，忽略原有文字层。" : "每页转为图片后重建文字层，适用于文字不完整或错位的 PDF。")
+                } else {
+                    Note("有文字的页面直接保留文字。若只能选中页码，建议开启重新识别。")
+                }
+            } else if job.source == .gif || job.source == .tiff {
+                Note("动图或多页图片只识别第一帧或第一页。")
+            }
+            if t == .txt {
+                Note("输出 UTF-8 纯文本，页间留空行。分栏、表格和手写内容可能需要校对。")
+            } else {
+                Note("在页面上添加不可见的文字层，便于搜索和复制。表单、书签和链接可能丢失。")
+                if job.isMerge { Note("按列表顺序合并，每张图片占一页。") }
+            }
+        }
+    }
 
     var markdownInfo: some View {
         Section2("Markdown 文档") {
@@ -241,7 +265,7 @@ struct InspectorView: View {
             if state.registry.libreOffice.isAvailable {
                 Note("使用 LibreOffice 转换，会尽量保留原始排版。")
             } else {
-                Note("当前为基础提取模式：提取每页文字并按页分隔，适合文字型 PDF 的二次编辑；表格、图片和多栏排版不会保留。安装 LibreOffice 可获得更好的版式还原。扫描件需要 OCR（后续版本支持）。")
+                Note("当前为基础提取模式：提取每页文字并按页分隔，适合文字型 PDF 的二次编辑；表格、图片和多栏排版不会保留。安装 LibreOffice 可获得更好的版式还原。扫描件可先导出可搜索 PDF，再转为 Word。")
             }
         }
     }

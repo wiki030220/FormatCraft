@@ -30,6 +30,7 @@ public struct ConversionOptions: Sendable, Equatable {
     public var audioBitrate = 192
     public var sampleRate: Int? = nil
     // PDF
+    public var ocrForceAllPages = false
     public var pdfDPI = 200
     public var pdfLongImage = false
     public var pdfFitA4 = false
