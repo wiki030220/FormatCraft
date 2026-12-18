@@ -2,7 +2,7 @@
 
 ## 当前阶段
 - **第一期（MVP）**：已完成开发、自动化测试与 `.app` 打包签名（`build/格转.app`）。
-- **第二期（扩展能力）**：已完成字幕互转、视频导出扩展、SVG 栅格化与 PNG 图标导出，剩余方向见 `AGENTS.md` 第 4 节规划。
+- **第二期（扩展能力）**：已完成字幕互转、视频导出扩展、SVG 栅格化、PNG 图标导出与 Markdown 互转，剩余方向见 `AGENTS.md` 第 4 节规划。
 
 ## 已完成功能清单（Phase 1）
 - [x] 插件化引擎架构（`MediaFormat`、`ConversionOptions`、`ConversionEngine`、`EngineRegistry`）
@@ -34,8 +34,12 @@
   - 新增 VectorIconEngine，使用 AppKit 渲染静态 SVG，最长边可按原尺寸或指定 128–8192 px。PNG 保留透明背景，JPG 填白并可调画质。
   - PNG 转多尺寸 ICO（16–256 px）及 ICNS（16–1024 px，系统 iconutil），等比缩放、居中补透明边。
   - swift test 一轮 13/13 通过，含 SVG 尺寸与像素检查、ImageIO 回读两种图标的各档尺寸。Release 打包与签名校验通过。
+- **2026-12-18（Phase 2 Markdown）**：
+  - 新增 MarkdownEngine 和 HTML、PDF、Word 适配器，支持 MD / Markdown / MDown 与 HTML / HTM、PDF、DOCX 双向转换。Markdown 和 HTML 使用 UTF-8，无需 Pandoc 或 Office。保留原有 DOCX 转 PDF 优先级。
+  - 支持常见标题、列表、引用、代码和强调。HTML 读取静态正文，DOCX 自动编号导入为项目符号。图片不嵌入，复杂表格和嵌套结构会简化。PDF 导出按 A4 分页，链接仅显示样式。PDF 导入仅提取文字层并用分隔线分页，无文字页跳过，纯扫描件提示 OCR。
+  - swift test 一轮 16/16 通过，覆盖六向转换、静态网页内容过滤、中英文长文分页及纯图片 PDF。Release 打包及签名校验通过。
 
 ## 待验证与下一步
 - 二期尚未手工验证界面、真实双语字幕与播放器兼容性，以及长视频裁剪和序列帧导出体验。第一期待验证事项仍保留。
 - 复杂 SVG 的滤镜、字体和外部资源渲染，以及 Windows 对 ICO 的显示效果尚未实测。
-- 下一项按规划推进 Markdown 互转，之后为 OCR、电子书转换。
+- Markdown 模块待实测真实网页、Word/Pages 打开与复杂文档排版。下一项按规划推进扫描件 OCR，之后为电子书转换。

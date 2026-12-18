@@ -15,7 +15,9 @@ struct InspectorView: View {
                 header
                 Divider()
                 Group {
-                    if t.category == .subtitle {
+                    if job.source == .md || t == .md {
+                        markdownInfo
+                    } else if t.category == .subtitle {
                         Section2("字幕输出") {
                             Note("导出 UTF-8 纯文本字幕，原有字体、位置和特效会丢失。")
                             if t == .lrc {
@@ -83,6 +85,23 @@ struct InspectorView: View {
     }
 
     // MARK: 各类设置
+
+    var markdownInfo: some View {
+        Section2("Markdown 文档") {
+            if job.source == .pdf {
+                Note("按页提取文字，以分隔线标记分页。无文字层的页面会跳过，纯扫描件需先做 OCR。")
+            } else if job.source == .docx {
+                Note("提取正文和常见标题、强调、链接。自动编号转为项目符号，表格只保留文字，不提取图片。")
+            } else if job.source == .html {
+                Note("读取 UTF-8 网页的静态正文，保留常见标题、列表和链接。不执行脚本或下载图片。")
+            } else {
+                Note("读取 UTF-8 文本，支持标题、列表、引用和代码。图片只保留替代文字，复杂表格和嵌套排版会简化。")
+                if t == .pdf { Note("按 A4 纸张自动分页，链接仅保留显示样式。") }
+                if t == .docx { Note("直接生成 Word 文档，无需打开 Pages。") }
+                if t == .html { Note("生成带内置样式的独立 HTML 文件。") }
+            }
+        }
+    }
 
     var clipSettings: some View {
         Section2("\(t.displayName) 输出") {

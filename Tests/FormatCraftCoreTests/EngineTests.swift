@@ -279,3 +279,54 @@ extension EngineTests {
         }
     }
 }
+
+extension EngineTests {
+    func testMarkdownHTMLAndWord() async throws {
+        let md = dir.appendingPathComponent("文档 & 示例.markdown")
+        try "# 你好 World\n\n段落 **重点** [网站](https://example.org/page)\n\n- 第一项\n- 第二项\n\n> 引用\n\n    print(42)\n"
+            .write(to: md, atomically: true, encoding: .utf8)
+        XCTAssertEqual(registry.targets(for: .md), [.html, .pdf, .docx])
+        XCTAssertNil(registry.engine(for: [.xlsx], target: .md))
+        for target in [MediaFormat.html, .docx] {
+            XCTAssertTrue(registry.targets(for: target).contains(.md))
+            let file = try await convert([md], target)[0]
+            let output = try await convert([file], .md)[0]
+            XCTAssertNotEqual(output, md)
+            let result = try String(contentsOf: output, encoding: .utf8)
+            for expected in ["# 你好 World", "**重点**", "[网站](https://example.org/page)", "- 第一项", "> 引用", "print(42)"] {
+                XCTAssertTrue(result.contains(expected), "\(target) 缺少 \(expected)：\(result)")
+            }
+        }
+    }
+
+    func testMarkdownHTMLStaticContent() async throws {
+        let html = dir.appendingPathComponent("page.htm")
+        try #"<html><head><title>hidden</title></head><body><h2>标题</h2><p>Apple &amp; Pear <a href="javascript:alert(1)">label</a></p><script>alert(2)</script></body></html>"#
+            .write(to: html, atomically: true, encoding: .utf8)
+        let file = try await convert([html], .md)[0]
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(text.contains("## 标题"))
+        XCTAssertTrue(text.contains("Apple & Pear"))
+        XCTAssertTrue(text.contains("label"))
+        XCTAssertFalse(text.contains("alert"))
+        XCTAssertFalse(text.contains("hidden"))
+    }
+
+    func testMarkdownPDFPagination() async throws {
+        let md = dir.appendingPathComponent("article.md")
+        let content = "# FirstPage\n\n" + String(repeating: "中文段落 Paragraph\n\n", count: 90) + "LastPage"
+        try content.write(to: md, atomically: true, encoding: .utf8)
+        let pdf = try await convert([md], .pdf)[0]
+        let document = try XCTUnwrap(PDFDocument(url: pdf))
+        XCTAssertGreaterThan(document.pageCount, 1)
+        let output = try await convert([pdf], .md)[0]
+        let text = try String(contentsOf: output, encoding: .utf8)
+        for part in ["FirstPage", "中文段落", "---", "LastPage"] { XCTAssertTrue(text.contains(part), part) }
+        let image = try makeImage("scan.png", type: .png)
+        let scan = try await convert([image], .pdf)[0]
+        do {
+            _ = try await convert([scan], .md)
+            XCTFail("纯图片 PDF 不应生成空文档")
+        } catch ConversionError.failed(let reason) { XCTAssertTrue(reason.contains("OCR")) }
+    }
+}

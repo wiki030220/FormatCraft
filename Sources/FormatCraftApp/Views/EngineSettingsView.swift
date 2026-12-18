@@ -20,6 +20,8 @@ struct EngineSettingsView: View {
                 Divider()
                 row("macOS PDFKit（系统）", "PDF 转图片 / 长图、图片合并 PDF、基础 PDF 转 Word", true)
                 Divider()
+                row("格转 Markdown", "MD 与 HTML、PDF、DOCX 互转", state.registry.markdown.isAvailable)
+                Divider()
                 row("Pages", "Word（DOCX）转 PDF", IWorkEngine.isInstalled("Pages"))
                 Divider()
                 row("Numbers", "Excel（XLSX）转 PDF", IWorkEngine.isInstalled("Numbers"))

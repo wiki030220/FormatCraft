@@ -33,7 +33,7 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
     case svg, ico, icns, jpg, apng, png, heic, webp, avif, tiff, bmp, raw, psd
     case srt, ass, vtt, lrc
     // 文档
-    case pdf, docx, xlsx, pptx, doc, xls, ppt
+    case md, html, pdf, docx, xlsx, pptx, doc, xls, ppt
 
     public var id: String { rawValue }
 
@@ -43,13 +43,15 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
         case .mp3, .m4a, .wav, .aac, .flac, .ape, .ogg, .opus, .aiff, .wma, .amr: return .audio
         case .srt, .ass, .vtt, .lrc: return .subtitle
         case .svg, .ico, .icns, .jpg, .apng, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
-        case .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
+        case .md, .html, .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
         }
     }
 
     /// 可识别的文件扩展名（小写）。第一个为输出时使用的扩展名。
     public var fileExtensions: [String] {
         switch self {
+        case .md: return ["md", "markdown", "mdown"]
+        case .html: return ["html", "htm"]
         case .jpg: return ["jpg", "jpeg", "jpe"]
         case .heic: return ["heic", "heif", "hif"]
         case .tiff: return ["tiff", "tif"]

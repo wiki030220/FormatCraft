@@ -11,6 +11,7 @@ public struct EngineRegistry: Sendable {
     public let ffmpeg: FFmpegEngine
     public let image: AppleImageEngine
     public let vectorIcon = VectorIconEngine()
+    public let markdown = MarkdownEngine()
     public let subtitle = SubtitleEngine()
     public let pdf: ApplePDFEngine
     public let iwork: IWorkEngine
@@ -27,10 +28,11 @@ public struct EngineRegistry: Sendable {
         self.officePreference = officePreference
     }
 
-    public var allEngines: [any ConversionEngine] { [ffmpeg, image, vectorIcon, pdf, subtitle, iwork, libreOffice] }
+    public var allEngines: [any ConversionEngine] { [ffmpeg, image, vectorIcon, pdf, markdown, subtitle, iwork, libreOffice] }
 
     /// 按优先级排列的候选引擎
     func ordered(for inputs: [MediaFormat], target: MediaFormat) -> [any ConversionEngine] {
+        if target == .md || inputs == [.md] { return [markdown] }
         if inputs.first?.category == .subtitle { return [subtitle] }
         if inputs.count == 1, inputs[0].isOffice {
             return officePreference == .iWork ? [iwork, libreOffice] : [libreOffice, iwork]
@@ -56,7 +58,14 @@ public struct EngineRegistry: Sendable {
             case .gif: preferred = [.mp4, .png, .jpg]
             default: preferred = [.jpg, .png, .pdf, .webp, .heic, .avif, .tiff, .ico, .icns]
             }
-        case .document: preferred = source == .pdf ? [.png, .jpg, .docx] : [.pdf]
+        case .document:
+            switch source {
+            case .md: preferred = [.html, .pdf, .docx]
+            case .html: preferred = [.md]
+            case .pdf: preferred = [.png, .jpg, .docx, .md]
+            case .docx: preferred = [.pdf, .md]
+            default: preferred = [.pdf]
+            }
         }
         return preferred.filter { engine(for: [source], target: $0) != nil }
     }
