@@ -465,3 +465,29 @@ extension EngineTests {
         XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), input.path)
     }
 }
+
+extension EngineTests {
+    func testTimelineSelection() {
+        let initial = ClipSelection()
+        let left = initial.editing(.start, value: 2, duration: 120, limit: 60)
+        XCTAssertEqual(left, ClipSelection(start: 2, end: 5))
+        XCTAssertEqual(left.editing(.end, value: 90, duration: 120, limit: 60).end, 62)
+        XCTAssertEqual(left.editing(.move, value: 119, duration: 120, limit: 60), ClipSelection(start: 117, end: 120))
+        XCTAssertEqual(initial.editing(.start, value: 1, duration: 0.03, limit: 60).start, 0)
+        XCTAssertEqual(left.editing(.end, value: 100, duration: 120, limit: .infinity).end, 100)
+    }
+
+    func testOptionalMP4Trim() async throws {
+        let source = try await makeVideo("timeline.mp4")
+        var options = ConversionOptions()
+        options.clipEnd = 0.2
+        options.trimMP4 = true
+        options.mp4Clip = ClipSelection(start: 0.5, end: 1.3)
+        let output = try await convert([source], .mp4, options)[0]
+        let duration = try await registry.ffmpeg.probeDuration(registry.ffmpeg.executable!, output)
+        XCTAssertEqual(duration ?? 0, 0.8, accuracy: 0.1)
+        let audio = try await convert([output], .wav)[0]
+        let audioDuration = try await registry.ffmpeg.probeDuration(registry.ffmpeg.executable!, audio)
+        XCTAssertEqual(audioDuration ?? 0, 0.8, accuracy: 0.1)
+    }
+}

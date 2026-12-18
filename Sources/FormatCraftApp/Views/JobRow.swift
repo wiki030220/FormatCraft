@@ -20,7 +20,14 @@ struct JobRow: View {
 
             FormatBadge(text: job.isMerge ? "\(job.inputs.count) 张图" : job.source.displayName)
             Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
-            Picker("目标格式", selection: $job.target) {
+            Picker("目标格式", selection: Binding(
+                get: { job.target },
+                set: { target in
+                    guard !job.status.isActive else { return }
+                    job.target = target
+                    state.selection = job.id
+                }
+            )) {
                 ForEach(job.targets) { format in
                     let frames = job.source.category == .video && (format == .png || format == .jpg)
                     Text(format.displayName + (frames ? " 序列" : "")).tag(format)
@@ -29,9 +36,6 @@ struct JobRow: View {
             .labelsHidden()
             .frame(width: 112)
             .disabled(job.status.isActive || job.targets.count < 2)
-            .onChange(of: job.target) { _, _ in
-                if !job.status.isActive { job.status = .ready }
-            }
 
             actions.frame(width: 64, alignment: .trailing)
         }

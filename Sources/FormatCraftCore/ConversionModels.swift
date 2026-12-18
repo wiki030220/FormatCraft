@@ -19,6 +19,13 @@ public struct ConversionOptions: Sendable, Equatable {
     public var videoQuality: VideoQuality = .balanced
     /// 短边上限，nil 表示保持原始分辨率
     public var maxVideoShortSide: Int? = nil
+    // MP4 默认导出全片，独立保留动图和视频的选择。
+    public var trimMP4 = false
+    public var mp4Clip = ClipSelection()
+    public var imageClip: ClipSelection {
+        get { ClipSelection(start: clipStart, end: clipEnd) }
+        set { clipStart = newValue.start; clipEnd = newValue.end }
+    }
     // GIF
     public var clipStart: Double = 0
     /// nil 表示自动取前 5 秒
@@ -118,5 +125,40 @@ public enum OutputLocator {
             .appendingPathComponent("FormatCraft-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+}
+
+public struct ClipSelection: Sendable, Equatable {
+    public var start: Double
+    public var end: Double?
+
+    public init(start: Double = 0, end: Double? = nil) {
+        self.start = start
+        self.end = end
+    }
+
+    public func upperBound(duration: Double?) -> Double {
+        let value = end ?? (start + 5)
+        return min(value, duration ?? value)
+    }
+
+    public enum Edit { case start, end, move }
+
+    /// 使用拖动开始时的区间计算，避免重复叠加位移。首次拖动即固定另一端。
+    public func editing(_ edit: Edit, value: Double, duration: Double?, limit: Double) -> ClipSelection {
+        guard value.isFinite else { return self }
+        let total = duration ?? .greatestFiniteMagnitude
+        let minimum = min(0.05, total)
+        let upper = upperBound(duration: duration)
+        switch edit {
+        case .start:
+            return ClipSelection(start: max(0, upper - limit, min(value, upper - minimum)), end: upper)
+        case .end:
+            return ClipSelection(start: start, end: min(total, start + limit, max(start + minimum, value)))
+        case .move:
+            let length = upper - start
+            let next = max(0, min(value, total - length))
+            return ClipSelection(start: next, end: min(total, next + length))
+        }
     }
 }

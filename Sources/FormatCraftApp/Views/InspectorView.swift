@@ -31,7 +31,7 @@ struct InspectorView: View {
                             }
                         }
                     } else if job.source.category == .video && t.category == .image {
-                        GIFTrimmerView(url: job.inputs[0], options: o)
+                        GIFTrimmerView(url: job.inputs[0], clip: o.imageClip)
                         clipSettings
                     } else if job.source == .svg {
                         Section2("SVG 转位图") {
@@ -51,6 +51,13 @@ struct InspectorView: View {
                             Note("图片等比缩放并居中，空白区域保持透明。小图放大后可能模糊。")
                         }
                     } else if t == .mp4 {
+                        if job.source.category == .video {
+                            Toggle("只导出所选片段", isOn: o.trimMP4)
+                                .toggleStyle(.switch).controlSize(.small)
+                            if job.options.trimMP4 {
+                                GIFTrimmerView(url: job.inputs[0], clip: o.mp4Clip, limit: .infinity)
+                            }
+                        }
                         videoSettings
                     } else if [.mp3, .m4a, .wav, .flac].contains(t) {
                         audioSettings
@@ -70,6 +77,7 @@ struct InspectorView: View {
             }
             .padding(18)
         }
+        .id(t)
         .background(.background.secondary)
     }
 

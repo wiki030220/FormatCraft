@@ -11,12 +11,12 @@ struct ContentView: View {
                 Group {
                     if state.jobs.isEmpty { EmptyDropView() } else { QueueView() }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: state.selection == nil ? 0 : 500, maxWidth: .infinity, maxHeight: .infinity)
 
                 if let id = state.selection, let job = state.binding(id) {
                     Divider()
                     InspectorView(job: job)
-                        .frame(width: 340)
+                        .frame(minWidth: 340, idealWidth: 380, maxWidth: 460)
                         .id(id)
                 }
             }
@@ -149,7 +149,8 @@ struct BottomBar: View {
                 Text(state.customDirectory?.lastPathComponent ?? "自定义文件夹…").tag(OutputMode.custom)
             }
             .labelsHidden()
-            .fixedSize()
+            .frame(maxWidth: 240, alignment: .leading)
+            .help(state.outputMode == .custom ? state.customDirectory?.path ?? "选择保存位置" : "每个结果保存到各自的原文件夹")
             .onChange(of: state.outputMode) { _, mode in
                 if mode == .custom && state.customDirectory == nil { state.chooseOutputDirectory() }
                 if mode == .custom && state.customDirectory == nil { state.outputMode = .sameFolder }
@@ -167,7 +168,7 @@ struct BottomBar: View {
             Button {
                 state.startAll()
             } label: {
-                Label("开始转换", systemImage: "play.fill").padding(.horizontal, 6)
+                Label(state.pendingCount > 1 ? "转换全部（\(state.pendingCount)）" : "开始转换", systemImage: "play.fill").padding(.horizontal, 6)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)

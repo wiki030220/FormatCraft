@@ -69,14 +69,25 @@ public struct FFmpegEngine: ConversionEngine {
             case .mp4:
                 let filter = "scale=w='\(Self.evenExpr("iw", o.maxVideoShortSide))':h='\(Self.evenExpr("ih", o.maxVideoShortSide))',setsar=1"
                 let isGIF = MediaFormat.detect(input) == .gif
-                var args = ["-i", input.path, "-map", "0:v:0"]
+                var args = [String]()
+                var outputDuration = duration
+                if o.trimMP4 && !isGIF {
+                    let start = o.mp4Clip.start
+                    let length = o.mp4Clip.upperBound(duration: duration) - start
+                    guard start.isFinite, start >= 0, length.isFinite, length > 0 else {
+                        throw ConversionError.failed("请检查片段的起点和终点。")
+                    }
+                    args += ["-ss", String(start), "-t", String(length), "-abort_on", "empty_output"]
+                    outputDuration = length
+                }
+                args += ["-i", input.path, "-map", "0:v:0"]
                 if !isGIF { args += ["-map", "0:a:0?"] }
                 args += ["-vf", filter,
                          "-c:v", "libx264", "-preset", "medium", "-crf", String(o.videoQuality.crf),
                          "-pix_fmt", "yuv420p",
                          "-c:a", "aac", "-b:a", "192k",
                          "-map_metadata", "0", "-movflags", "+faststart"]
-                try await runFFmpeg(ff, args + [out.path], total: duration, stage: "转换为 MP4", progress: progress)
+                try await runFFmpeg(ff, args + [out.path], total: outputDuration, stage: "转换为 MP4", progress: progress)
             case .mp3, .m4a, .wav, .flac:
                 var args = ["-i", input.path, "-vn", "-map", "0:a:0", "-map_metadata", "0"]
                 switch request.target {

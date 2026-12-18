@@ -22,8 +22,12 @@ struct Job: Identifiable, Equatable {
     var inputs: [URL]
     var source: MediaFormat
     var targets: [MediaFormat]
-    var target: MediaFormat
-    var options = ConversionOptions()
+    var target: MediaFormat {
+        didSet { if oldValue != target && !status.isActive { status = .ready } }
+    }
+    var options = ConversionOptions() {
+        didSet { if oldValue != options && !status.isActive { status = .ready } }
+    }
     var status: Status = .ready
 
     var isMerge: Bool { inputs.count > 1 }
@@ -60,7 +64,7 @@ final class AppState: ObservableObject {
     @Published var showEngines = false
 
     private(set) var registry: EngineRegistry
-    private var tasks: [Job.ID: Task<Void, Never>] = [:]
+    private var tasks: [Job.ID: (token: UUID, task: Task<Void, Never>)] = [:]
     let maxConcurrent = 2
 
     private init() {
@@ -161,10 +165,9 @@ final class AppState: ObservableObject {
 
     // MARK: 队列
 
-    var hasPending: Bool { jobs.contains { [.ready, .cancelled].contains($0.status) || isFailed($0) } }
+    var pendingCount: Int { jobs.lazy.filter { !$0.status.isActive && !$0.status.isFinished }.count }
+    var hasPending: Bool { pendingCount > 0 }
     var isBusy: Bool { jobs.contains { $0.status.isActive } }
-
-    private func isFailed(_ j: Job) -> Bool { if case .failed = j.status { return true }; return false }
 
     func index(_ id: Job.ID) -> Int? { jobs.firstIndex { $0.id == id } }
 
@@ -192,13 +195,17 @@ final class AppState: ObservableObject {
     }
 
     func cancel(_ id: Job.ID) {
-        tasks[id]?.cancel()
-        tasks[id] = nil
+        tasks[id]?.task.cancel()
         if let i = index(id), jobs[i].status.isActive { jobs[i].status = .cancelled }
         pump()
     }
 
-    func cancelAll() { jobs.filter { $0.status.isActive }.forEach { cancel($0.id) } }
+    func cancelAll() {
+        for i in jobs.indices where jobs[i].status.isActive {
+            tasks[jobs[i].id]?.task.cancel()
+            jobs[i].status = .cancelled
+        }
+    }
 
     func remove(_ id: Job.ID) {
         cancel(id)
@@ -225,9 +232,9 @@ final class AppState: ObservableObject {
     }
 
     private func pump() {
-        let running = jobs.filter { if case .running = $0.status { return true }; return false }.count
-        var slots = maxConcurrent - running
-        for job in jobs where slots > 0 && job.status == .queued {
+        // 取消后等待引擎清理输出，避免立即重试时与旧任务争用同一路径。
+        var slots = maxConcurrent - tasks.count
+        for job in jobs where slots > 0 && job.status == .queued && tasks[job.id] == nil {
             slots -= 1
             run(job)
         }
@@ -242,11 +249,12 @@ final class AppState: ObservableObject {
             options: job.options,
             outputBaseName: job.isMerge ? job.inputs[0].deletingPathExtension().lastPathComponent + "_合并" : nil)
         let registry = self.registry
-        tasks[id] = Task.detached(priority: .userInitiated) {
+        let token = UUID()
+        let task = Task.detached(priority: .userInitiated) {
             let status: Job.Status
             do {
                 let outputs = try await registry.convert(request) { fraction, stage in
-                    Task { @MainActor in AppState.shared.updateProgress(id, fraction, stage) }
+                    Task { @MainActor in AppState.shared.updateProgress(id, token, fraction, stage) }
                 }
                 status = .done(outputs)
             } catch is CancellationError {
@@ -256,16 +264,17 @@ final class AppState: ObservableObject {
             }
             await MainActor.run { AppState.shared.finish(id, status) }
         }
+        tasks[id] = (token, task)
     }
 
-    private func updateProgress(_ id: Job.ID, _ f: Double, _ stage: String) {
-        guard let i = index(id), case .running = jobs[i].status else { return }
+    private func updateProgress(_ id: Job.ID, _ token: UUID, _ f: Double, _ stage: String) {
+        guard tasks[id]?.token == token, let i = index(id), case .running = jobs[i].status else { return }
         jobs[i].status = .running(f, stage)
     }
 
     private func finish(_ id: Job.ID, _ status: Job.Status) {
         tasks[id] = nil
-        if let i = index(id), jobs[i].status.isActive { jobs[i].status = status }
+        if let i = index(id), case .running = jobs[i].status { jobs[i].status = status }
         pump()
         if !isBusy, jobs.contains(where: { $0.status.isFinished }) { NSApp.requestUserAttention(.informationalRequest) }
     }
