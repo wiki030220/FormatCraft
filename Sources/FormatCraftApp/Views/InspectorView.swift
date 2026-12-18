@@ -1,0 +1,211 @@
+import SwiftUI
+import FormatCraftCore
+
+struct InspectorView: View {
+    @EnvironmentObject var state: AppState
+    @Binding var job: Job
+
+    private var o: Binding<ConversionOptions> { $job.options }
+    private var t: MediaFormat { job.target }
+    private var locked: Bool { job.status.isActive }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                Divider()
+                Group {
+                    if t == .gif {
+                        GIFTrimmerView(url: job.inputs[0], options: o)
+                        gifSettings
+                    } else if t == .mp4 {
+                        videoSettings
+                    } else if [.mp3, .m4a, .wav, .flac].contains(t) {
+                        audioSettings
+                    } else if job.source == .pdf && [.png, .jpg].contains(t) {
+                        pdfImageSettings
+                    } else if t == .pdf && !job.source.isOffice {
+                        imagesToPDFSettings
+                    } else if job.source.isOffice {
+                        officeInfo
+                    } else if t == .docx {
+                        pdfToDocxInfo
+                    } else {
+                        imageSettings
+                    }
+                }
+                .disabled(locked)
+            }
+            .padding(18)
+        }
+        .background(.background.secondary)
+    }
+
+    var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("转换设置").font(.headline)
+            HStack {
+                FormatBadge(text: job.isMerge ? "图片" : job.source.displayName)
+                Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
+                FormatBadge(text: t.displayName)
+            }
+            Text(job.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if let engine = state.registry.engine(for: job.isMerge ? [.png] : [job.source], target: t) {
+                Text("引擎：\(engine.displayName)").font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    // MARK: 各类设置
+
+    var gifSettings: some View {
+        Section2("GIF 输出") {
+            Picker("分辨率", selection: o.gifResolution) {
+                Text("360p · 更小体积").tag(360)
+                Text("480p · 日常分享").tag(480)
+                Text("720p · 清晰优先").tag(720)
+            }
+            Picker("帧率", selection: o.gifFPS) {
+                ForEach([10, 15, 20, 25], id: \.self) { Text("\($0) fps").tag($0) }
+            }
+            Picker("色彩", selection: o.gifHighQuality) {
+                Text("细腻优先").tag(true)
+                Text("体积优先").tag(false)
+            }
+            Note("横屏最高 1280×720，竖屏最高 720×1280，保持比例不放大。GIF 不含声音。")
+        }
+    }
+
+    var videoSettings: some View {
+        Section2("MP4（H.264 + AAC）") {
+            Picker("画质", selection: o.videoQuality) {
+                ForEach(VideoQuality.allCases) { Text($0.displayName).tag($0) }
+            }
+            Picker("分辨率", selection: o.maxVideoShortSide) {
+                Text("保持原始").tag(Int?.none)
+                Text("最高 1080p").tag(Int?.some(1080))
+                Text("最高 720p").tag(Int?.some(720))
+                Text("最高 480p").tag(Int?.some(480))
+            }
+            Note("输出兼容 QuickTime、微信、网页和剪辑软件，已开启快速启动（faststart）。")
+        }
+    }
+
+    var audioSettings: some View {
+        Section2("音频输出") {
+            if [.mp3, .m4a].contains(t) {
+                Picker("比特率", selection: o.audioBitrate) {
+                    Text("128 kbps · 语音").tag(128)
+                    Text("192 kbps · 推荐").tag(192)
+                    Text("256 kbps").tag(256)
+                    Text("320 kbps · 最高").tag(320)
+                }
+            }
+            Picker("采样率", selection: o.sampleRate) {
+                Text("保持原样").tag(Int?.none)
+                Text("44.1 kHz").tag(Int?.some(44100))
+                Text("48 kHz").tag(Int?.some(48000))
+            }
+            Note(job.source.category == .video ? "从视频中提取第一条音轨，保留标题等标签。" : "保留标题、歌手、专辑等标签信息。")
+        }
+    }
+
+    var imageSettings: some View {
+        Section2("图片输出") {
+            if [.jpg, .heic, .webp, .avif].contains(t) {
+                VStack(alignment: .leading) {
+                    Text("画质 \(Int(job.options.imageQuality * 100))%")
+                    Slider(value: o.imageQuality, in: 0.4...1, step: 0.02)
+                }
+            }
+            Picker("尺寸", selection: o.maxDimension) {
+                Text("原始尺寸").tag(Int?.none)
+                Text("最长边 3840").tag(Int?.some(3840))
+                Text("最长边 1920").tag(Int?.some(1920))
+                Text("最长边 1280").tag(Int?.some(1280))
+            }
+            Toggle("保留拍摄信息（EXIF / GPS）", isOn: o.preserveMetadata)
+            Note(t == .jpg ? "透明区域会填充为白色。照片方向会自动校正。" : "照片方向会自动校正，颜色统一转换为 sRGB。")
+        }
+    }
+
+    var pdfImageSettings: some View {
+        Section2("PDF 转图片") {
+            Picker("导出方式", selection: o.pdfLongImage) {
+                Text("每页一张图片").tag(false)
+                Text("拼接成一张长图").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            Picker("清晰度", selection: o.pdfDPI) {
+                Text("150 DPI · 手机浏览").tag(150)
+                Text("200 DPI · 推荐").tag(200)
+                Text("300 DPI · 打印级").tag(300)
+            }
+            if t == .jpg {
+                VStack(alignment: .leading) {
+                    Text("画质 \(Int(job.options.imageQuality * 100))%")
+                    Slider(value: o.imageQuality, in: 0.4...1, step: 0.02)
+                }
+            }
+            Note(job.options.pdfLongImage ? "超长文档会自动降低清晰度，避免图片过大无法打开。" : "多页 PDF 会输出到一个「文件名_页面」文件夹中。")
+        }
+    }
+
+    var imagesToPDFSettings: some View {
+        Section2(job.isMerge ? "合并为 PDF" : "图片转 PDF") {
+            Picker("页面", selection: o.pdfFitA4) {
+                Text("按图片原尺寸").tag(false)
+                Text("A4 纸张（自动横竖）").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            if job.isMerge {
+                Note("共 \(job.inputs.count) 张，按添加到列表时的顺序排列：")
+                ForEach(Array(job.inputs.enumerated()), id: \.offset) { i, url in
+                    Text("\(i + 1). \(url.lastPathComponent)").font(.caption).lineLimit(1).truncationMode(.middle)
+                }
+            }
+        }
+    }
+
+    var officeInfo: some View {
+        Section2("Office 转 PDF") {
+            Picker("优先引擎", selection: $state.officePreference) {
+                ForEach(OfficeEnginePreference.allCases) { Text($0.displayName).tag($0) }
+            }
+            Note("使用 Apple iWork 时，首次转换 macOS 会询问是否允许格转控制 Pages / Numbers / Keynote，请点「好」。转换期间对应应用会短暂打开。")
+            if !state.registry.libreOffice.isAvailable {
+                Note("未检测到 LibreOffice。安装后（libreoffice.org）可在后台静默转换，复杂排版还原度更高。")
+            }
+        }
+    }
+
+    var pdfToDocxInfo: some View {
+        Section2("PDF 转 Word") {
+            if state.registry.libreOffice.isAvailable {
+                Note("使用 LibreOffice 转换，会尽量保留原始排版。")
+            } else {
+                Note("当前为基础提取模式：提取每页文字并按页分隔，适合文字型 PDF 的二次编辑；表格、图片和多栏排版不会保留。安装 LibreOffice 可获得更好的版式还原。扫描件需要 OCR（后续版本支持）。")
+            }
+        }
+    }
+}
+
+struct Section2<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.subheadline.weight(.semibold))
+            content
+        }
+    }
+}
+
+struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}

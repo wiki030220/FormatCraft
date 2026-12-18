@@ -1,0 +1,5 @@
+FFmpeg为独立的GPLv2或更高版本程序，通过子进程调用。
+FFmpeg源码：https://github.com/FFmpeg/FFmpeg
+构建和分发项目：https://github.com/imageio/imageio-ffmpeg
+附带引擎来自该项目0.7.0的macOS ARM64 wheel。
+LICENSE文件为imageio-ffmpeg包装项目许可证，FFmpeg遵循其自身GPL许可证。

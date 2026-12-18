@@ -1,0 +1,179 @@
+import XCTest
+import PDFKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+@testable import FormatCraftCore
+
+final class EngineTests: XCTestCase {
+    var dir: URL!
+    let registry = EngineRegistry()
+
+    override func setUpWithError() throws {
+        dir = try OutputLocator.makeTempDirectory()
+        try XCTSkipUnless(registry.ffmpeg.isAvailable, "需要 Vendor/bin/ffmpeg")
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: dir) }
+
+    // MARK: helpers
+
+    func ff(_ args: [String]) async throws {
+        let r = try await ProcessRunner.run(registry.ffmpeg.executable!, ["-hide_banner", "-loglevel", "error", "-y"] + args)
+        XCTAssertEqual(r.status, 0, r.stderr)
+    }
+
+    func makeVideo(_ name: String) async throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try await ff(["-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=2",
+                      "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-shortest", url.path])
+        return url
+    }
+
+    func makeImage(_ name: String, type: UTType, w: Int = 300, h: Int = 200) throws -> URL {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 0.9, green: 0.2, blue: 0.2, alpha: 0.6))
+        ctx.fill(CGRect(x: 20, y: 20, width: w / 2, height: h / 2))
+        let url = dir.appendingPathComponent(name)
+        try ImageLoader.write(ctx.makeImage()!, to: url, type: type, quality: 0.9)
+        return url
+    }
+
+    func makePDF(pages: Int) throws -> URL {
+        let url = dir.appendingPathComponent("doc.pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let ctx = CGContext(url as CFURL, mediaBox: &box, nil)!
+        for i in 0..<pages {
+            ctx.beginPDFPage(nil)
+            let attr = [NSAttributedString.Key.font: CTFontCreateWithName("Helvetica" as CFString, 24, nil)]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Hello Page \(i + 1)", attributes: attr))
+            ctx.textPosition = CGPoint(x: 40, y: 300)
+            CTLineDraw(line, ctx)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return url
+    }
+
+    func convert(_ inputs: [URL], _ target: MediaFormat, _ opts: ConversionOptions = .init()) async throws -> [URL] {
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        return try await registry.convert(ConversionRequest(inputs: inputs, target: target, outputDirectory: out, options: opts)) { _, _ in }
+    }
+
+    func header(_ url: URL, _ n: Int = 12) throws -> [UInt8] {
+        let h = try FileHandle(forReadingFrom: url); defer { try? h.close() }
+        return [UInt8](h.readData(ofLength: n))
+    }
+
+    func size(_ url: URL) throws -> Int { try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
+
+    // MARK: video / audio
+
+    func testVideoToMP4AndAudio() async throws {
+        let mkv = try await makeVideo("clip.mkv")
+        let mp4 = try await convert([mkv], .mp4).first!
+        XCTAssertEqual(Array(try header(mp4)[4..<8]), Array("ftyp".utf8))
+        let dur = try await registry.ffmpeg.probeDuration(registry.ffmpeg.executable!, mp4)
+        XCTAssertEqual(dur ?? 0, 2, accuracy: 0.2)
+
+        let mp3 = try await convert([mkv], .mp3).first!
+        let h = try header(mp3, 3)
+        XCTAssertTrue(h == Array("ID3".utf8) || h[0] == 0xFF)
+        XCTAssertGreaterThan(try size(mp3), 10_000)
+    }
+
+    func testVideoToGIFClip() async throws {
+        let mov = try await makeVideo("clip.mov")
+        var o = ConversionOptions()
+        o.clipStart = 0.5; o.clipEnd = 1.8; o.gifResolution = 360; o.gifFPS = 10
+        let gif = try await convert([mov], .gif, o).first!
+        XCTAssertEqual(Array(try header(gif, 6)), Array("GIF89a".utf8))
+        let src = CGImageSourceCreateWithURL(gif as CFURL, nil)!
+        let frames = CGImageSourceGetCount(src)
+        XCTAssertTrue((11...15).contains(frames), "frames=\(frames)")
+        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as! [CFString: Any]
+        XCTAssertEqual(props[kCGImagePropertyPixelHeight] as? Int, 360)
+    }
+
+    func testFLACToMP3() async throws {
+        let flac = dir.appendingPathComponent("song.flac")
+        try await ff(["-f", "lavfi", "-i", "sine=frequency=330:duration=2", "-metadata", "title=测试", flac.path])
+        var o = ConversionOptions(); o.audioBitrate = 320
+        let mp3 = try await convert([flac], .mp3, o).first!
+        XCTAssertEqual(mp3.pathExtension, "mp3")
+        XCTAssertGreaterThan(try size(mp3), 40_000)
+    }
+
+    // MARK: images
+
+    func testHEICAndWebPToJPGPNG() async throws {
+        let heic = try makeImage("photo.heic", type: .heic)
+        let jpg = try await convert([heic], .jpg).first!
+        XCTAssertEqual(Array(try header(jpg, 2)), [0xFF, 0xD8])
+        let img = try ImageLoader.loadOriented(jpg)
+        XCTAssertEqual(img.width, 300); XCTAssertEqual(img.height, 200)
+
+        let png = try makeImage("src.png", type: .png)
+        let webp = try await convert([png], .webp).first!
+        XCTAssertEqual(Array(try header(webp)[8..<12]), Array("WEBP".utf8))
+        let back = try await convert([webp], .png).first!
+        XCTAssertEqual(Array(try header(back, 4)), [0x89, 0x50, 0x4E, 0x47])
+
+        var o = ConversionOptions(); o.maxDimension = 150
+        let small = try await convert([heic], .png, o).first!
+        XCTAssertEqual(try ImageLoader.loadOriented(small).width, 150)
+    }
+
+    // MARK: PDF
+
+    func testPDFToImagesAndLongImage() async throws {
+        let pdf = try makePDF(pages: 2)
+        var o = ConversionOptions(); o.pdfDPI = 144
+        let folder = try await convert([pdf], .png, o).first!
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        XCTAssertEqual(files.count, 2)
+        let page = try ImageLoader.loadOriented(folder.appendingPathComponent(files[0]))
+        XCTAssertEqual(page.width, 600); XCTAssertEqual(page.height, 800)
+
+        o.pdfLongImage = true
+        let long = try await convert([pdf], .jpg, o).first!
+        let li = try ImageLoader.loadOriented(long)
+        XCTAssertEqual(li.width, 600); XCTAssertEqual(li.height, 1600)
+    }
+
+    func testImagesToPDF() async throws {
+        let a = try makeImage("a.png", type: .png)
+        let b = try makeImage("b.heic", type: .heic, w: 200, h: 300)
+        let pdf = try await convert([a, b], .pdf).first!
+        let merged = PDFDocument(url: pdf)!
+        XCTAssertEqual(merged.pageCount, 2)
+        XCTAssertEqual(merged.page(at: 1)!.bounds(for: .mediaBox).size, CGSize(width: 100, height: 150))
+        var o = ConversionOptions(); o.pdfFitA4 = true
+        let a4 = try await convert([a], .pdf, o).first!
+        let bounds = PDFDocument(url: a4)!.page(at: 0)!.bounds(for: .mediaBox)
+        XCTAssertEqual(bounds.width, 841.89, accuracy: 1) // 横图 → 横向 A4
+    }
+
+    func testPDFToDocxBuiltin() async throws {
+        let pdf = try makePDF(pages: 2)
+        let docx = try await registry.pdf.convert(
+            ConversionRequest(inputs: [pdf], target: .docx, outputDirectory: dir)) { _, _ in }.first!
+        XCTAssertEqual(Array(try header(docx, 2)), Array("PK".utf8))
+        let r = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/unzip"), ["-p", docx.path, "word/document.xml"])
+        XCTAssertTrue(r.stdout.contains("Hello Page 2"), r.stdout)
+    }
+
+    // MARK: routing
+
+    func testTargetsAndRouting() {
+        XCTAssertEqual(registry.targets(for: .mkv).first, .mp4)
+        XCTAssertTrue(registry.targets(for: .heic).starts(with: [.jpg, .png]))
+        XCTAssertEqual(registry.targets(for: .flac).first, .mp3)
+        XCTAssertEqual(Array(registry.targets(for: .pdf).prefix(3)), [.png, .jpg, .docx])
+        XCTAssertEqual(MediaFormat.detect(URL(fileURLWithPath: "/a/IMG.HEIF")), .heic)
+        XCTAssertEqual(MediaFormat.detect(URL(fileURLWithPath: "/a/x.CR2")), .raw)
+        XCTAssertEqual(FFmpegEngine.parseDuration("  Duration: 00:01:02.50, start"), 62.5)
+    }
+}

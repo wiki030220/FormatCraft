@@ -1,0 +1,28 @@
+# FormatCraft（格转）开发进度与交接日志
+
+## 当前阶段
+- **第一期（MVP）**：已完成开发、自动化测试与 `.app` 打包签名（`build/格转.app`）。
+- **第二期（扩展能力）**：尚未启动，见 `AGENTS.md` 第 4 节规划。
+
+## 已完成功能清单（Phase 1）
+- [x] 插件化引擎架构（`MediaFormat`、`ConversionOptions`、`ConversionEngine`、`EngineRegistry`）
+- [x] `FFmpegEngine`：`MKV/MOV/AVI/FLV/WebM/GIF → MP4`、`视频 → GIF`（两阶段调色板 + 0–60s 裁剪）、`视频/无损音频 → MP3/M4A/WAV/FLAC`
+- [x] `AppleImageEngine`：`HEIC/HEIF/WebP/AVIF/RAW/PSD/PNG/JPG/TIFF/BMP → JPG/PNG/HEIC/WebP/AVIF/TIFF`
+- [x] `ApplePDFEngine`：`PDF → PNG/JPG`（逐页 & 纵向长图）、`多图 → PDF`（原尺寸 & A4）、`PDF → 基础 DOCX`
+- [x] `OfficeEngines`：本机 Apple iWork（Pages/Numbers/Keynote）`Office → PDF` + 可选 LibreOffice 自动检测
+- [x] 原生 macOS SwiftUI 应用：拖拽/Dock 接收、2 路并发队列、参数检查器、原生 `AVPlayerView` GIF 片段裁剪器、引擎状态设置页
+- [x] `scripts/build-app.sh` 一键编译、生成图标、内置 `ffmpeg` 并 ad-hoc 签名
+
+## 验证状态
+- **已验证**：`swift test --filter EngineTests`（8/8 通过，连续 3 轮 < 1s/轮）；`./scripts/build-app.sh` 与 `codesign --verify --deep --strict` 通过；GUI 实机验证 HEIC/MOV/FLAC 批量转换及 MP4 切换 GIF 裁剪器渲染无闪退。
+- **待用户手工实测**：首次调用 Pages / Numbers / Keynote 将真实 `DOCX/XLSX/PPTX` 导出为 PDF 时的系统自动化授权弹窗与排版效果；真实长视频 GIF 裁剪体验。
+
+## 变更与交接记录
+- **2026-12-17（Phase 1 交付 + 3 项关键修复）**：
+  - 完成第一期全部代码与 `build/格转.app` 打包；
+  - 修复 `ApplePDFEngine` 中 `MediaBox` 需传 `CFData` 的问题；
+  - 修复 `ProcessRunner` 改用 `terminationHandler` 消除 `waitUntilExit()` 偶发挂起；
+  - 修复 `GIFTrimmerView` 改用 `AVPlayerView` 封装，彻底解决 MP4 选 GIF 时 `_AVKit_SwiftUI` 闪退；
+  - 优化 `JobRow` 选中态文字对比度，以及修改目标格式后自动重置为可重新转换状态。
+- **2026-12-18（多 Agent 交接准备）**：
+  - 新增 `AGENTS.md`、`CLAUDE.md`、`PROGRESS.md`，完成 Git 初始提交，便于跨 Agent 工具双向接力开发。
