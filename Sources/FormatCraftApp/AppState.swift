@@ -97,17 +97,25 @@ final class AppState: ObservableObject {
 
     func add(urls: [URL]) {
         var skipped = 0, added = 0
+        var needsCalibre = false
         for url in expand(urls) {
             guard let fmt = MediaFormat.detect(url) else { skipped += 1; continue }
             let targets = registry.targets(for: fmt)
-            guard let first = targets.first else { skipped += 1; continue }
+            guard let first = targets.first else {
+                if fmt == .mobi || fmt == .azw3 { needsCalibre = true }
+                skipped += 1
+                continue
+            }
             if jobs.contains(where: { !$0.isMerge && $0.inputs[0] == url && !$0.status.isFinished }) { continue }
             let job = Job(inputs: [url], source: fmt, targets: targets, target: first)
             jobs.append(job)
             added += 1
             if selection == nil { selection = job.id }
         }
-        if skipped > 0 { notice = "已跳过 \(skipped) 个暂不支持的文件" + (added > 0 ? "，添加了 \(added) 个" : "") }
+        if skipped > 0 {
+            notice = "已跳过 \(skipped) 个暂不支持的文件" + (added > 0 ? "，添加了 \(added) 个" : "")
+            if needsCalibre { notice = (notice ?? "") + "。MOBI / AZW3 需要安装 Calibre 后重新打开格转。" }
+        }
     }
 
     private func expand(_ urls: [URL]) -> [URL] {

@@ -11,6 +11,8 @@ public struct EngineRegistry: Sendable {
     public let ffmpeg: FFmpegEngine
     public let image: AppleImageEngine
     public let vectorIcon = VectorIconEngine()
+    public let ebook = EbookEngine()
+    public let calibre: CalibreEngine
     public let ocr = OCREngine()
     public let markdown = MarkdownEngine()
     public let subtitle = SubtitleEngine()
@@ -19,7 +21,8 @@ public struct EngineRegistry: Sendable {
     public let libreOffice: LibreOfficeEngine
     public var officePreference: OfficeEnginePreference
 
-    public init(officePreference: OfficeEnginePreference = .iWork) {
+    public init(officePreference: OfficeEnginePreference = .iWork, calibre: CalibreEngine = .init()) {
+        self.calibre = calibre
         let ff = FFmpegEngine()
         self.ffmpeg = ff
         self.image = AppleImageEngine(ffmpeg: ff.executable)
@@ -29,10 +32,11 @@ public struct EngineRegistry: Sendable {
         self.officePreference = officePreference
     }
 
-    public var allEngines: [any ConversionEngine] { [ffmpeg, image, vectorIcon, pdf, ocr, markdown, subtitle, iwork, libreOffice] }
+    public var allEngines: [any ConversionEngine] { [ffmpeg, image, vectorIcon, pdf, ebook, calibre, ocr, markdown, subtitle, iwork, libreOffice] }
 
     /// 按优先级排列的候选引擎
     func ordered(for inputs: [MediaFormat], target: MediaFormat) -> [any ConversionEngine] {
+        if inputs == [.epub] || target == .epub { return [calibre, ebook] }
         if target == .txt || target == .searchablePDF { return [ocr] }
         if target == .md || inputs == [.md] { return [markdown] }
         if inputs.first?.category == .subtitle { return [subtitle] }
@@ -62,9 +66,11 @@ public struct EngineRegistry: Sendable {
             }
         case .document:
             switch source {
+            case .epub: preferred = [.txt, .pdf, .mobi, .azw3]
+            case .txt, .mobi, .azw3: preferred = [.epub]
             case .md: preferred = [.html, .pdf, .docx]
             case .html: preferred = [.md]
-            case .pdf: preferred = [.png, .jpg, .docx, .md, .txt, .searchablePDF]
+            case .pdf: preferred = [.png, .jpg, .docx, .md, .txt, .searchablePDF, .epub]
             case .docx: preferred = [.pdf, .md]
             default: preferred = [.pdf]
             }

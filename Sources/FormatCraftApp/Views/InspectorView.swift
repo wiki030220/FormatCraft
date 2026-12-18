@@ -15,7 +15,9 @@ struct InspectorView: View {
                 header
                 Divider()
                 Group {
-                    if t == .txt || t == .searchablePDF {
+                    if job.source == .epub || t == .epub {
+                        ebookInfo
+                    } else if t == .txt || t == .searchablePDF {
                         ocrSettings
                     } else if job.source == .md || t == .md {
                         markdownInfo
@@ -87,6 +89,25 @@ struct InspectorView: View {
     }
 
     // MARK: 各类设置
+
+    var ebookInfo: some View {
+        Section2("电子书转换") {
+            if state.registry.calibre.isAvailable {
+                Note("使用本机 Calibre 转换。固定版式 PDF 的阅读顺序和分页可能改变。")
+            } else {
+                if job.source == .txt {
+                    Note("支持 UTF-8 或带 BOM 的 UTF-16 文本，使用文件名作为书名。")
+                } else if job.source == .pdf {
+                    Note("按页提取文字生成电子书，跳过无文字的页面。扫描件请先转为可搜索 PDF。")
+                } else {
+                    Note("按 EPUB 阅读顺序提取正文，不包含图片、原有样式和复杂排版。")
+                    if t == .pdf { Note("按 A4 纸张重新分页。") }
+                }
+                Note("安装 Calibre 后重新打开格转，可使用 MOBI、AZW3 与 EPUB 互转。")
+            }
+            Note("仅支持未受 DRM 保护的电子书。")
+        }
+    }
 
     var ocrSettings: some View {
         Section2("文字识别 · OCR") {

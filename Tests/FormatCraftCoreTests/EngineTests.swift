@@ -394,3 +394,74 @@ extension EngineTests {
         } catch ConversionError.failed(let reason) { XCTAssertTrue(reason.contains("未识别")) }
     }
 }
+
+extension EngineTests {
+    func testNativeEbookConversions() async throws {
+        let local = EngineRegistry(calibre: CalibreEngine(executable: nil))
+        func run(_ url: URL, _ format: MediaFormat) async throws -> URL {
+            try await local.convert(ConversionRequest(inputs: [url], target: format, outputDirectory: dir)) { _, _ in }[0]
+        }
+        XCTAssertEqual(local.targets(for: .epub), [.txt, .pdf])
+        XCTAssertEqual(local.targets(for: .txt), [.epub])
+        XCTAssertEqual(local.engine(for: [.pdf], target: .txt)?.id, "vision")
+        XCTAssertTrue(local.targets(for: .azw3).isEmpty)
+        let input = dir.appendingPathComponent("书名 & Title.txt")
+        let sample = "第一章 <开始> & Hello\n\n第二章 World"
+        try sample.write(to: input, atomically: true, encoding: .utf16)
+        let book = try await run(input, .epub)
+        let bytes = try header(book, 58)
+        XCTAssertEqual(Array(bytes[8..<10]), [0, 0])
+        XCTAssertEqual(String(decoding: bytes.dropFirst(30), as: UTF8.self), "mimetypeapplication/epub+zip")
+        let text = try await run(book, .txt)
+        XCTAssertNotEqual(text, input)
+        XCTAssertEqual(try String(contentsOf: text, encoding: .utf8), sample)
+        let pdf = try await run(book, .pdf)
+        let document = try ApplePDFEngine.openPDF(pdf)
+        XCTAssertTrue(document.string?.contains("第二章 World") == true)
+        let rebuilt = try await run(pdf, .epub)
+        let output = try await EPUBReader.read(rebuilt)
+        XCTAssertTrue(output.contains("Hello"))
+        XCTAssertTrue(output.contains("World"))
+    }
+
+    func testEPUBSpineAndLongText() async throws {
+        let input = dir.appendingPathComponent("long.txt")
+        let text = "FirstChapter\n" + String(repeating: "正文 paragraph abcdefg\n", count: 10500) + "LastChapter"
+        try text.write(to: input, atomically: true, encoding: .utf8)
+        let book = try await EbookEngine().convert(.init(inputs: [input], target: .epub, outputDirectory: dir)) { _, _ in }[0]
+        let all = try await EPUBReader.read(book)
+        XCTAssertTrue(all.hasPrefix("FirstChapter") && all.hasSuffix("LastChapter"))
+        XCTAssertEqual(all.components(separatedBy: "正文").count, 10501)
+        let folder = dir.appendingPathComponent("EPUB")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let opf = """
+        <package><manifest>
+        <item id="a" href="part1.xhtml" media-type="application/xhtml+xml"/>
+        <item id="b" href="part2.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>
+        """
+        try opf.write(to: folder.appendingPathComponent("book.opf"), atomically: true, encoding: .utf8)
+        let zip = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/zip"), ["-q", book.path, "EPUB/book.opf"], currentDirectory: dir)
+        XCTAssertEqual(zip.status, 0)
+        let reversed = try await EPUBReader.read(book)
+        XCTAssertLessThan(try XCTUnwrap(reversed.range(of: "LastChapter")).lowerBound,
+                          try XCTUnwrap(reversed.range(of: "FirstChapter")).lowerBound)
+    }
+
+    func testCalibreAdapterRouting() async throws {
+        // 用本地替身检查参数传递与输出落盘，不模拟电子书编码。
+        let tool = dir.appendingPathComponent("ebook-convert")
+        try "#!/bin/sh\n[ \"$#\" = 2 ] && [ -f \"$1\" ] || exit 1\nprintf '%s' \"$1\" > \"$2\"\n"
+            .write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let local = EngineRegistry(calibre: CalibreEngine(executable: tool))
+        for type in [MediaFormat.mobi, .azw3, .txt, .pdf] {
+            XCTAssertEqual(local.engine(for: [.epub], target: type)?.id, "calibre")
+            XCTAssertEqual(local.engine(for: [type], target: .epub)?.id, "calibre")
+        }
+        let input = dir.appendingPathComponent("格转 测试.mobi")
+        try Data([1]).write(to: input)
+        let output = try await local.convert(.init(inputs: [input], target: .epub, outputDirectory: dir)) { _, _ in }[0]
+        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), input.path)
+    }
+}

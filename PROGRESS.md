@@ -2,7 +2,7 @@
 
 ## 当前阶段
 - **第一期（MVP）**：已完成开发、自动化测试与 `.app` 打包签名（`build/格转.app`）。
-- **第二期（扩展能力）**：已完成字幕互转、视频导出扩展、SVG 栅格化、PNG 图标导出、Markdown 互转与扫描件 OCR，剩余方向见 `AGENTS.md` 第 4 节规划。
+- **第二期（扩展能力）**：六个模块均已完成代码开发。电子书中的 MOBI / AZW3 依赖 Calibre，实际转换待验证。其余待验收项见末尾。
 
 ## 已完成功能清单（Phase 1）
 - [x] 插件化引擎架构（`MediaFormat`、`ConversionOptions`、`ConversionEngine`、`EngineRegistry`）
@@ -42,9 +42,14 @@
   - macOS Vision 本地识别中英文，支持常见位图、扫描 PDF 转 UTF-8 TXT 或可搜索 PDF。多图合并可选可搜索 PDF，原普通 PDF 路径不变。动图和多页图片仅读第一帧或第一页。
   - 默认逐页复用原文字，缺少文字层的页使用 OCR。正文图片与页码文字混合时可选「重新识别全部页面」，会栅格化原页。OCR 处理的图像最长边限制为 4096 px。可搜索 PDF 重建页面，交互元素可能丢失。
   - 全量 swift test 中原有 16 项通过，2 项 OCR 测试暴露英文误识别。启用 Vision 自动语言检测后，仅复查这 2 项，均通过。覆盖中英文搜索、合成样例渲染前后像素比对、原文字层复用、强制识别、多图合并及空白输入。Release 打包与签名校验通过。
+- **2026-12-18（Phase 2 电子书）**：
+  - 新增 EbookEngine、EPUBReader 和 CalibreEngine。优先使用本机 ebook-convert，未安装时内置 EPUB ↔ TXT / PDF 纯文字转换。TXT 支持 UTF-8、带 BOM 的 UTF-16，生成 EPUB 3；读取时按 OPF spine 顺序提取 XHTML 正文。扫描 PDF 需先生成可搜索 PDF。
+  - 设置页显示引擎状态并提供 Calibre 下载入口，安装后重启格转可启用 EPUB ↔ MOBI / AZW3。不支持 DRM 保护文件。
+  - 一轮 swift test 21/21 通过，包含 EPUB 与 TXT/PDF 往返、长文本和章节顺序、Calibre 路由和替身进程参数检查。Release 打包和签名校验通过。
 
 ## 待验证与下一步
 - 二期尚未手工验证界面、真实双语字幕与播放器兼容性，以及长视频裁剪和序列帧导出体验。第一期待验证事项仍保留。
 - 复杂 SVG 的滤镜、字体和外部资源渲染，以及 Windows 对 ICO 的显示效果尚未实测。
 - Markdown 模块待实测真实网页、Word/Pages 打开与复杂文档排版。
-- OCR 尚未手工验证真实扫描件、多栏文字、倾斜页面或超长文档，首次 Vision 识别在测试环境约耗时 27 秒。下一项为电子书转换。
+- OCR 尚未手工验证真实扫描件、多栏文字、倾斜页面或超长文档，首次 Vision 识别在测试环境约耗时 27 秒。
+- 本机未安装 Calibre，未测试真实 MOBI、AZW3 编解码或 Calibre 排版。内置转换不保留图片与原版式，需用真实 EPUB 和阅读器验证兼容性。

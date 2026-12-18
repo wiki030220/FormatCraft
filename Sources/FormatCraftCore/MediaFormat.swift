@@ -33,7 +33,7 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
     case svg, ico, icns, jpg, apng, png, heic, webp, avif, tiff, bmp, raw, psd
     case srt, ass, vtt, lrc
     // 文档
-    case txt, md, html, pdf, docx, xlsx, pptx, doc, xls, ppt
+    case epub, mobi, azw3, txt, md, html, pdf, docx, xlsx, pptx, doc, xls, ppt
     case searchablePDF
 
     public var id: String { rawValue }
@@ -44,7 +44,7 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
         case .mp3, .m4a, .wav, .aac, .flac, .ape, .ogg, .opus, .aiff, .wma, .amr: return .audio
         case .srt, .ass, .vtt, .lrc: return .subtitle
         case .svg, .ico, .icns, .jpg, .apng, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
-        case .txt, .searchablePDF, .md, .html, .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
+        case .epub, .mobi, .azw3, .txt, .searchablePDF, .md, .html, .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
         }
     }
 
