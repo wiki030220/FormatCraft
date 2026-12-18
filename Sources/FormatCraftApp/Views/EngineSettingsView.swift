@@ -10,7 +10,9 @@ struct EngineSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("转换引擎").font(.title2.weight(.semibold))
             VStack(spacing: 0) {
-                row("FFmpeg 7.1（内置）", "视频转 MP4 / GIF、音频转换", state.registry.ffmpeg.isAvailable)
+                row("FFmpeg 7.1（内置）", "视频、动图、序列帧与音频转换", state.registry.ffmpeg.isAvailable)
+                Divider()
+                row("格转字幕", "SRT、ASS、VTT、LRC 互转", state.registry.subtitle.isAvailable)
                 Divider()
                 row("macOS ImageIO（系统）", "HEIC / WebP / AVIF / RAW / PSD 图片互转", true)
                 Divider()

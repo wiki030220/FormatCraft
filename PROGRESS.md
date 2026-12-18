@@ -2,7 +2,7 @@
 
 ## 当前阶段
 - **第一期（MVP）**：已完成开发、自动化测试与 `.app` 打包签名（`build/格转.app`）。
-- **第二期（扩展能力）**：尚未启动，见 `AGENTS.md` 第 4 节规划。
+- **第二期（扩展能力）**：已完成首批字幕互转和视频导出扩展，剩余方向见 `AGENTS.md` 第 4 节规划。
 
 ## 已完成功能清单（Phase 1）
 - [x] 插件化引擎架构（`MediaFormat`、`ConversionOptions`、`ConversionEngine`、`EngineRegistry`）
@@ -13,7 +13,7 @@
 - [x] 原生 macOS SwiftUI 应用：拖拽/Dock 接收、2 路并发队列、参数检查器、原生 `AVPlayerView` GIF 片段裁剪器、引擎状态设置页
 - [x] `scripts/build-app.sh` 一键编译、生成图标、内置 `ffmpeg` 并 ad-hoc 签名
 
-## 验证状态
+## 第一期验证状态
 - **已验证**：`swift test --filter EngineTests`（8/8 通过，连续 3 轮 < 1s/轮）；`./scripts/build-app.sh` 与 `codesign --verify --deep --strict` 通过；GUI 实机验证 HEIC/MOV/FLAC 批量转换及 MP4 切换 GIF 裁剪器渲染无闪退。
 - **待用户手工实测**：首次调用 Pages / Numbers / Keynote 将真实 `DOCX/XLSX/PPTX` 导出为 PDF 时的系统自动化授权弹窗与排版效果；真实长视频 GIF 裁剪体验。
 
@@ -26,3 +26,11 @@
   - 优化 `JobRow` 选中态文字对比度，以及修改目标格式后自动重置为可重新转换状态。
 - **2026-12-18（多 Agent 交接准备）**：
   - 新增 `AGENTS.md`、`CLAUDE.md`、`PROGRESS.md`，完成 Git 初始提交，便于跨 Agent 工具双向接力开发。
+- **2026-12-18（Phase 2 首批）**：
+  - 新增纯 Swift SubtitleEngine，支持 SRT、VTT、ASS、LRC 两两互转。读取 UTF-8 或带 BOM 的 UTF-16，输出 UTF-8。按纯文本处理，舍弃样式与定位。LRC 仅记录起点，多行合并，导入时以下一时间戳为终点，末句默认 3 秒。
+  - 视频新增 WebP、APNG 循环动图和 PNG、JPG 序列帧，复用原生裁剪器、分辨率和帧率设置。默认前 5 秒，最长 60 秒。序列帧按编号输出至独立目录。
+  - swift test 一轮 11/11 通过，新增字幕往返、歌词时间与错误处理、动图标记与序列帧数量检查。scripts/build-app.sh 打包和签名校验通过。
+
+## 待验证与下一步
+- 二期尚未手工验证界面、真实双语字幕与播放器兼容性，以及长视频裁剪和序列帧导出体验。第一期待验证事项仍保留。
+- 下一项按规划推进 SVG 栅格化与 PNG 转 ICO/ICNS。Markdown、OCR、电子书转换尚未启动。

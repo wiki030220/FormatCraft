@@ -1,6 +1,6 @@
 import Foundation
 
-/// 基于内置 FFmpeg 的音视频与 GIF 转换
+/// 基于内置 FFmpeg 的音视频、动图与序列帧转换
 public struct FFmpegEngine: ConversionEngine {
     public let id = "ffmpeg"
     public let displayName = "FFmpeg（内置）"
@@ -28,7 +28,7 @@ public struct FFmpegEngine: ConversionEngine {
         return candidates.first { fm.isExecutableFile(atPath: $0.path) }
     }
 
-    static let videoTargets: Set<MediaFormat> = [.mp4, .gif]
+    static let videoTargets: Set<MediaFormat> = [.mp4, .gif, .webp, .apng, .png, .jpg]
     static let audioTargets: Set<MediaFormat> = [.mp3, .m4a, .wav, .flac]
 
     public func canConvert(from inputs: [MediaFormat], to target: MediaFormat) -> Bool {
@@ -37,7 +37,7 @@ public struct FFmpegEngine: ConversionEngine {
         case .video: return Self.videoTargets.contains(target) || Self.audioTargets.contains(target)
         case .audio: return Self.audioTargets.contains(target) && src != target
         case .image: return src == .gif && target == .mp4
-        case .document: return false
+        case .document, .subtitle: return false
         }
     }
 
@@ -47,15 +47,25 @@ public struct FFmpegEngine: ConversionEngine {
         }
         guard let input = request.inputs.first else { throw ConversionError.failed("没有输入文件") }
         let o = request.options
-        let out = OutputLocator.uniqueURL(in: request.outputDirectory, baseName: request.baseName,
-                                          ext: request.target.outputExtension)
         progress(0, "读取媒体信息")
         let duration = try await probeDuration(ff, input)
 
+        let sequence = request.target == .png || request.target == .jpg
+        let out: URL
+        if sequence {
+            out = OutputLocator.uniqueDirectory(in: request.outputDirectory,
+                                                name: "\(request.baseName) - \(request.target.displayName) 序列帧")
+            // 创建成功后才允许失败清理，避免并发任务误删已有目录。
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+        } else {
+            out = OutputLocator.uniqueURL(in: request.outputDirectory, baseName: request.baseName,
+                                          ext: request.target.outputExtension)
+        }
         do {
             switch request.target {
-            case .gif:
-                try await makeGIF(ff, input: input, output: out, options: o, duration: duration, progress: progress)
+            case .gif, .webp, .apng, .png, .jpg:
+                try await makeClip(ff, input: input, output: out, target: request.target,
+                                   options: o, duration: duration, progress: progress)
             case .mp4:
                 let filter = "scale=w='\(Self.evenExpr("iw", o.maxVideoShortSide))':h='\(Self.evenExpr("ih", o.maxVideoShortSide))',setsar=1"
                 let isGIF = MediaFormat.detect(input) == .gif
@@ -94,31 +104,55 @@ public struct FFmpegEngine: ConversionEngine {
         return "trunc(\(dim)*min(1,\(s)/min(iw,ih))/2)*2"
     }
 
-    func makeGIF(_ ff: URL, input: URL, output: URL, options o: ConversionOptions,
-                 duration: Double?, progress: @escaping ProgressHandler) async throws {
+    func makeClip(_ ff: URL, input: URL, output: URL, target: MediaFormat,
+                  options o: ConversionOptions, duration: Double?, progress: @escaping ProgressHandler) async throws {
         let start = max(0, o.clipStart)
         var end = o.clipEnd ?? (start + 5)
         if let d = duration, d > 0 { end = min(end, d) }
-        guard end > start else { throw ConversionError.failed("GIF 片段无效：结束时间必须大于开始时间。") }
+        guard end > start else { throw ConversionError.failed("视频片段无效：结束时间必须大于开始时间。") }
         guard end - start <= ConversionOptions.maxGIFLength + 0.001 else {
-            throw ConversionError.failed("GIF 片段最长 60 秒，请缩短后再试。")
+            throw ConversionError.failed("视频片段最长 60 秒，请缩短后再试。")
         }
         let len = end - start
         let r = o.gifResolution
         let long = Int(Double(r) * 16 / 9)
         let scale = "scale=w='if(gte(iw,ih),min(iw,\(long)),min(iw,\(r)))':h='if(gte(iw,ih),min(ih,\(r)),min(ih,\(long)))':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1"
+        let inputArgs = ["-ss", String(start), "-t", String(len), "-i", input.path]
+        let filter = "fps=\(o.gifFPS),\(scale)"
+        if target != .gif {
+            var args = inputArgs + ["-map", "0:v:0", "-an", "-vf", filter, "-abort_on", "empty_output"]
+            let quality = min(1, max(0, o.imageQuality))
+            switch target {
+            case .webp:
+                args += ["-c:v", "libwebp_anim", "-quality", String(quality * 100), "-loop", "0", output.path]
+            case .apng:
+                args += ["-c:v", "apng", "-f", "apng", "-plays", "0", output.path]
+            case .png, .jpg:
+                if target == .jpg {
+                    args += ["-q:v", String(Int((31 - quality * 29).rounded()))]
+                }
+                // image2 会解析整个路径中的百分号，文件夹名里的百分号需转义。
+                let folder = output.path.replacingOccurrences(of: "%", with: "%%")
+                args += ["-f", "image2", "\(folder)/%06d.\(target.outputExtension)"]
+            default:
+                throw ConversionError.unsupported(target.displayName)
+            }
+            try await runFFmpeg(ff, args, total: len, stage: "导出 \(target.displayName)", progress: progress)
+            return
+        }
+
         let dither = o.gifHighQuality ? "sierra2_4a" : "bayer:bayer_scale=3"
         let tmp = try OutputLocator.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: tmp) }
         let palette = tmp.appendingPathComponent("palette.png")
 
         progress(0.02, "生成调色板")
-        try await runFFmpeg(ff, ["-ss", String(start), "-t", String(len), "-i", input.path,
-                                 "-vf", "fps=\(o.gifFPS),\(scale),palettegen=max_colors=256:stats_mode=diff",
+        try await runFFmpeg(ff, inputArgs + [
+                                 "-vf", "\(filter),palettegen=max_colors=256:stats_mode=diff",
                                  "-frames:v", "1", palette.path],
                             total: nil, stage: "生成调色板", progress: { _, _ in })
-        try await runFFmpeg(ff, ["-ss", String(start), "-t", String(len), "-i", input.path, "-i", palette.path,
-                                 "-filter_complex", "[0:v]fps=\(o.gifFPS),\(scale)[v];[v][1:v]paletteuse=dither=\(dither)",
+        try await runFFmpeg(ff, inputArgs + ["-i", palette.path,
+                                 "-filter_complex", "[0:v]\(filter)[v];[v][1:v]paletteuse=dither=\(dither)",
                                  "-an", "-loop", "0", output.path],
                             total: len, stage: "生成 GIF", progress: progress)
     }

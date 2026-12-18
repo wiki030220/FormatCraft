@@ -76,7 +76,7 @@ struct GIFTrimmerView: View {
     private var length: Double { max(0, end - options.clipStart) }
 
     var body: some View {
-        Section2("选择 GIF 片段") {
+        Section2("选择视频片段") {
             if tp.playable {
                 NativeVideoPlayerView(player: tp.player)
                     .frame(height: 180)

@@ -61,8 +61,8 @@ struct EmptyDropView: View {
     private let cards: [(String, String, String)] = [
         ("doc.richtext", "PDF ↔ Office / 图片", "Word/Excel/PPT 转 PDF\nPDF 转图片、长图或 Word"),
         ("photo.on.rectangle", "图片转换", "HEIC、WebP、AVIF、RAW、PSD\n转 JPG / PNG"),
-        ("film", "视频转换", "MKV/MOV/AVI/WebM 转 MP4\n提取 MP3 · 片段转 GIF"),
-        ("waveform", "音频转换", "FLAC/WAV/APE/ALAC\n转 MP3 / AAC")
+        ("film", "视频转换", "MKV/MOV/AVI/WebM 转 MP4\n提取音频 · 动图 · 序列帧"),
+        ("waveform", "音频与字幕", "音频转 MP3 / AAC\nSRT、ASS、VTT、LRC 互转")
     ]
 
     var body: some View {

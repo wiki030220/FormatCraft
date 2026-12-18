@@ -15,9 +15,18 @@ struct InspectorView: View {
                 header
                 Divider()
                 Group {
-                    if t == .gif {
+                    if t.category == .subtitle {
+                        Section2("字幕输出") {
+                            Note("导出 UTF-8 纯文本字幕，原有字体、位置和特效会丢失。")
+                            if t == .lrc {
+                                Note("每条只保留开始时间，多行文本合并为一行。")
+                            } else if job.source == .lrc {
+                                Note("歌词显示至下一条时间戳，最后一句默认显示 3 秒。")
+                            }
+                        }
+                    } else if job.source.category == .video && t.category == .image {
                         GIFTrimmerView(url: job.inputs[0], options: o)
-                        gifSettings
+                        clipSettings
                     } else if t == .mp4 {
                         videoSettings
                     } else if [.mp3, .m4a, .wav, .flac].contains(t) {
@@ -58,8 +67,8 @@ struct InspectorView: View {
 
     // MARK: 各类设置
 
-    var gifSettings: some View {
-        Section2("GIF 输出") {
+    var clipSettings: some View {
+        Section2("\(t.displayName) 输出") {
             Picker("分辨率", selection: o.gifResolution) {
                 Text("360p · 更小体积").tag(360)
                 Text("480p · 日常分享").tag(480)
@@ -68,11 +77,19 @@ struct InspectorView: View {
             Picker("帧率", selection: o.gifFPS) {
                 ForEach([10, 15, 20, 25], id: \.self) { Text("\($0) fps").tag($0) }
             }
-            Picker("色彩", selection: o.gifHighQuality) {
-                Text("细腻优先").tag(true)
-                Text("体积优先").tag(false)
+            if t == .gif {
+                Picker("色彩", selection: o.gifHighQuality) {
+                    Text("细腻优先").tag(true)
+                    Text("体积优先").tag(false)
+                }
+            } else if t == .jpg || t == .webp {
+                qualitySlider
             }
-            Note("横屏最高 1280×720，竖屏最高 720×1280，保持比例不放大。GIF 不含声音。")
+            if t == .png || t == .jpg {
+                Note("每帧保存为一张图片，按序号放入新文件夹。高帧率会占用更多磁盘空间。")
+            } else {
+                Note("导出无声循环动图，保持比例，不放大原画面。")
+            }
         }
     }
 
@@ -110,13 +127,17 @@ struct InspectorView: View {
         }
     }
 
+    var qualitySlider: some View {
+        VStack(alignment: .leading) {
+            Text("画质 \(Int(job.options.imageQuality * 100))%")
+            Slider(value: o.imageQuality, in: 0.4...1, step: 0.02)
+        }
+    }
+
     var imageSettings: some View {
         Section2("图片输出") {
             if [.jpg, .heic, .webp, .avif].contains(t) {
-                VStack(alignment: .leading) {
-                    Text("画质 \(Int(job.options.imageQuality * 100))%")
-                    Slider(value: o.imageQuality, in: 0.4...1, step: 0.02)
-                }
+                qualitySlider
             }
             Picker("尺寸", selection: o.maxDimension) {
                 Text("原始尺寸").tag(Int?.none)

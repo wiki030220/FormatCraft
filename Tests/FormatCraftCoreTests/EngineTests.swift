@@ -177,3 +177,56 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(FFmpegEngine.parseDuration("  Duration: 00:01:02.50, start"), 62.5)
     }
 }
+
+extension EngineTests {
+    func testAnimatedAndSequenceExports() async throws {
+        let video = try await makeVideo("50% clip.mov")
+        var options = ConversionOptions()
+        options.clipStart = 0.5
+        options.clipEnd = 1.5
+        options.gifFPS = 10
+        for format in [MediaFormat.webp, .apng, .png, .jpg] {
+            XCTAssertTrue(registry.targets(for: .mov).contains(format))
+            let output = try await convert([video], format, options)[0]
+            if format == .webp || format == .apng {
+                let data = try Data(contentsOf: output)
+                XCTAssertNotNil(data.range(of: Data((format == .webp ? "ANMF" : "acTL").utf8)))
+            } else {
+                let frames = try FileManager.default.contentsOfDirectory(atPath: output.path).sorted()
+                XCTAssertEqual(frames.count, 10)
+                XCTAssertEqual(frames.first, "000001.\(format.rawValue)")
+                let frame = output.appendingPathComponent(frames[0])
+                XCTAssertNotNil(CGImageSourceCreateWithURL(frame as CFURL, nil))
+            }
+        }
+    }
+
+    func testSubtitleRoundTrips() async throws {
+        let file = dir.appendingPathComponent("双语.SRT")
+        let source = "1\r\n00:00:01,230 --> 00:00:02,500\r\n你好, 世界\r\nHello & Hi\r\n"
+        try source.write(to: file, atomically: true, encoding: .utf16)
+        for format in [MediaFormat.srt, .vtt, .ass, .lrc] {
+            XCTAssertEqual(Set(registry.targets(for: format)), Set([MediaFormat.srt, .ass, .vtt, .lrc]).subtracting([format]))
+        }
+        for format in [MediaFormat.ass, .vtt, .lrc] {
+            let converted = try await convert([file], format)[0]
+            let result = try await convert([converted], .srt)[0]
+            let text = try String(contentsOf: result, encoding: .utf8)
+            XCTAssertTrue(text.contains(format == .lrc ? "00:00:01,230 --> 00:00:04,230" : "00:00:01,230 --> 00:00:02,500"))
+            XCTAssertTrue(text.contains(format == .lrc ? "你好, 世界 Hello &amp; Hi" : "你好, 世界\nHello &amp; Hi"))
+        }
+    }
+
+    func testLyricTimingAndInvalidInput() async throws {
+        let file = dir.appendingPathComponent("song.lrc")
+        try "[ar:Artist]\n[00:05.00][00:01.50]重复\n[00:03.00]\n".write(to: file, atomically: true, encoding: .utf8)
+        let result = try await convert([file], .vtt)[0]
+        let text = try String(contentsOf: result, encoding: .utf8)
+        XCTAssertEqual(text, "WEBVTT\n\n00:00:01.500 --> 00:00:03.000\n重复\n\n00:00:05.000 --> 00:00:08.000\n重复\n\n")
+        try "无时间轴".write(to: file, atomically: true, encoding: .utf8)
+        do {
+            _ = try await convert([file], .srt)
+            XCTFail("无时间轴应报错")
+        } catch ConversionError.failed { }
+    }
+}

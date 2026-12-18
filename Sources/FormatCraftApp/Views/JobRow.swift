@@ -21,7 +21,10 @@ struct JobRow: View {
             FormatBadge(text: job.isMerge ? "\(job.inputs.count) 张图" : job.source.displayName)
             Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
             Picker("目标格式", selection: $job.target) {
-                ForEach(job.targets) { Text($0.displayName).tag($0) }
+                ForEach(job.targets) { format in
+                    let frames = job.source.category == .video && (format == .png || format == .jpg)
+                    Text(format.displayName + (frames ? " 序列" : "")).tag(format)
+                }
             }
             .labelsHidden()
             .frame(width: 112)

@@ -1,13 +1,14 @@
 import Foundation
 
 public enum FormatCategory: String, CaseIterable, Sendable {
-    case video, image, audio, document
+    case video, image, audio, document, subtitle
 
     public var displayName: String {
         switch self {
         case .video: return "视频"
         case .image: return "图片"
         case .audio: return "音频"
+        case .subtitle: return "字幕"
         case .document: return "文档"
         }
     }
@@ -17,6 +18,7 @@ public enum FormatCategory: String, CaseIterable, Sendable {
         case .video: return "film"
         case .image: return "photo"
         case .audio: return "waveform"
+        case .subtitle: return "captions.bubble"
         case .document: return "doc.richtext"
         }
     }
@@ -28,7 +30,8 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
     // 音频
     case mp3, m4a, wav, aac, flac, ape, ogg, opus, aiff, wma, amr
     // 图片
-    case jpg, png, heic, webp, avif, tiff, bmp, raw, psd
+    case jpg, apng, png, heic, webp, avif, tiff, bmp, raw, psd
+    case srt, ass, vtt, lrc
     // 文档
     case pdf, docx, xlsx, pptx, doc, xls, ppt
 
@@ -38,7 +41,8 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
         switch self {
         case .mp4, .mov, .mkv, .avi, .flv, .webm, .m4v: return .video
         case .mp3, .m4a, .wav, .aac, .flac, .ape, .ogg, .opus, .aiff, .wma, .amr: return .audio
-        case .jpg, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
+        case .srt, .ass, .vtt, .lrc: return .subtitle
+        case .jpg, .apng, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
         case .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
         }
     }
