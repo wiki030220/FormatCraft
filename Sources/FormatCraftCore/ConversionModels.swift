@@ -12,6 +12,7 @@ public enum VideoQuality: String, CaseIterable, Sendable, Identifiable {
 public struct ConversionOptions: Sendable, Equatable {
     // 图片
     public var imageQuality: Double = 0.88
+    public var svgLongestSide: Int? = nil
     public var maxDimension: Int? = nil
     public var preserveMetadata = true
     // 视频

@@ -16,6 +16,8 @@ struct EngineSettingsView: View {
                 Divider()
                 row("macOS ImageIO（系统）", "HEIC / WebP / AVIF / RAW / PSD 图片互转", true)
                 Divider()
+                row("矢量图与图标", "SVG 转 PNG / JPG、PNG 转 ICO / ICNS", state.registry.vectorIcon.isAvailable)
+                Divider()
                 row("macOS PDFKit（系统）", "PDF 转图片 / 长图、图片合并 PDF、基础 PDF 转 Word", true)
                 Divider()
                 row("Pages", "Word（DOCX）转 PDF", IWorkEngine.isInstalled("Pages"))

@@ -30,7 +30,7 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
     // 音频
     case mp3, m4a, wav, aac, flac, ape, ogg, opus, aiff, wma, amr
     // 图片
-    case jpg, apng, png, heic, webp, avif, tiff, bmp, raw, psd
+    case svg, ico, icns, jpg, apng, png, heic, webp, avif, tiff, bmp, raw, psd
     case srt, ass, vtt, lrc
     // 文档
     case pdf, docx, xlsx, pptx, doc, xls, ppt
@@ -42,7 +42,7 @@ public enum MediaFormat: String, CaseIterable, Sendable, Codable, Identifiable {
         case .mp4, .mov, .mkv, .avi, .flv, .webm, .m4v: return .video
         case .mp3, .m4a, .wav, .aac, .flac, .ape, .ogg, .opus, .aiff, .wma, .amr: return .audio
         case .srt, .ass, .vtt, .lrc: return .subtitle
-        case .jpg, .apng, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
+        case .svg, .ico, .icns, .jpg, .apng, .png, .heic, .webp, .avif, .tiff, .bmp, .raw, .psd, .gif: return .image
         case .pdf, .docx, .xlsx, .pptx, .doc, .xls, .ppt: return .document
         }
     }

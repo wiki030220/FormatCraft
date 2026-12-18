@@ -10,6 +10,7 @@ public enum OfficeEnginePreference: String, CaseIterable, Sendable, Identifiable
 public struct EngineRegistry: Sendable {
     public let ffmpeg: FFmpegEngine
     public let image: AppleImageEngine
+    public let vectorIcon = VectorIconEngine()
     public let subtitle = SubtitleEngine()
     public let pdf: ApplePDFEngine
     public let iwork: IWorkEngine
@@ -26,7 +27,7 @@ public struct EngineRegistry: Sendable {
         self.officePreference = officePreference
     }
 
-    public var allEngines: [any ConversionEngine] { [ffmpeg, image, pdf, subtitle, iwork, libreOffice] }
+    public var allEngines: [any ConversionEngine] { [ffmpeg, image, vectorIcon, pdf, subtitle, iwork, libreOffice] }
 
     /// 按优先级排列的候选引擎
     func ordered(for inputs: [MediaFormat], target: MediaFormat) -> [any ConversionEngine] {
@@ -35,7 +36,7 @@ public struct EngineRegistry: Sendable {
             return officePreference == .iWork ? [iwork, libreOffice] : [libreOffice, iwork]
         }
         if inputs == [.pdf], target == .docx { return [libreOffice, pdf] }
-        return [ffmpeg, image, pdf]
+        return [ffmpeg, image, vectorIcon, pdf]
     }
 
     public func engine(for inputs: [MediaFormat], target: MediaFormat) -> (any ConversionEngine)? {
@@ -50,7 +51,11 @@ public struct EngineRegistry: Sendable {
         case .subtitle: preferred = [.srt, .vtt, .ass, .lrc]
         case .audio: preferred = [.mp3, .m4a, .wav, .flac]
         case .image:
-            preferred = source == .gif ? [.mp4, .png, .jpg] : [.jpg, .png, .pdf, .webp, .heic, .avif, .tiff]
+            switch source {
+            case .svg: preferred = [.png, .jpg]
+            case .gif: preferred = [.mp4, .png, .jpg]
+            default: preferred = [.jpg, .png, .pdf, .webp, .heic, .avif, .tiff, .ico, .icns]
+            }
         case .document: preferred = source == .pdf ? [.png, .jpg, .docx] : [.pdf]
         }
         return preferred.filter { engine(for: [source], target: $0) != nil }

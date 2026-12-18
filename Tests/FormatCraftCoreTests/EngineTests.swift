@@ -230,3 +230,52 @@ extension EngineTests {
         } catch ConversionError.failed { }
     }
 }
+
+extension EngineTests {
+    func testSVGRendering() async throws {
+        let svg = dir.appendingPathComponent("shape.SVG")
+        try #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="40" height="40" fill="red"/></svg>"#
+            .write(to: svg, atomically: true, encoding: .utf8)
+        XCTAssertEqual(registry.targets(for: .svg), [.png, .jpg])
+        for format in [MediaFormat.png, .jpg] {
+            var options = ConversionOptions()
+            if format == .jpg { options.svgLongestSide = 320 }
+            let output = try await convert([svg], format, options)[0]
+            let image = try ImageLoader.loadOriented(output)
+            XCTAssertEqual(image.width, format == .png ? 80 : 320)
+            XCTAssertEqual(image.height, image.width / 2)
+            let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: 4 * image.width, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            let left = image.height / 2 * context.bytesPerRow + image.width
+            let right = left + 2 * image.width
+            XCTAssertGreaterThan(bytes[left], 230)
+            XCTAssertLessThan(bytes[left+1], 25)
+            if format == .png {
+                XCTAssertEqual(bytes[right+3], 0)
+            } else {
+                XCTAssertTrue((0..<3).allSatisfy { bytes[right+$0] > 240 })
+            }
+        }
+    }
+
+    func testMultiSizeIcons() async throws {
+        let png = try makeImage("icon.png", type: .png, w: 512, h: 256)
+        for format in [MediaFormat.ico, .icns] {
+            XCTAssertTrue(registry.targets(for: .png).contains(format))
+            XCTAssertFalse(registry.targets(for: .jpg).contains(format))
+            let url = try await convert([png], format)[0]
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            var sizes = Set<Int>()
+            for index in 0..<CGImageSourceGetCount(source) {
+                let frame = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, index, nil))
+                XCTAssertEqual(frame.width, frame.height)
+                sizes.insert(frame.width)
+            }
+            let expected: Set<Int> = format == .ico ? [16, 24, 32, 48, 64, 128, 256] : [16, 32, 64, 128, 256, 512, 1024]
+            XCTAssertEqual(sizes, expected)
+        }
+    }
+}

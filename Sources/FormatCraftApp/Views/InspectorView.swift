@@ -27,6 +27,23 @@ struct InspectorView: View {
                     } else if job.source.category == .video && t.category == .image {
                         GIFTrimmerView(url: job.inputs[0], options: o)
                         clipSettings
+                    } else if job.source == .svg {
+                        Section2("SVG 转位图") {
+                            Picker("最长边", selection: o.svgLongestSide) {
+                                Text("原始尺寸").tag(Int?.none)
+                                ForEach([128, 256, 512, 1024, 2048, 4096, 8192], id: \.self) { side in
+                                    Text("\(side) px").tag(Int?.some(side))
+                                }
+                            }
+                            if t == .jpg { qualitySlider }
+                            Note(t == .png ? "按比例渲染，保留透明背景。" : "按比例渲染，透明区域填充为白色。")
+                        }
+                    } else if t == .ico || t == .icns {
+                        Section2("多尺寸图标") {
+                            Text(t == .ico ? "Windows · ICO" : "macOS · ICNS")
+                            Note(t == .ico ? "包含 16、24、32、48、64、128、256 像素图标。" : "包含标准与 Retina 图标，建议使用 1024 × 1024 或更大的 PNG。")
+                            Note("图片等比缩放并居中，空白区域保持透明。小图放大后可能模糊。")
+                        }
                     } else if t == .mp4 {
                         videoSettings
                     } else if [.mp3, .m4a, .wav, .flac].contains(t) {
