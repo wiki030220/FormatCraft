@@ -2,7 +2,7 @@
 
 ## 当前阶段
 - **第一期（MVP）**：已完成开发、自动化测试与 `.app` 打包签名（`build/格转.app`）。
-- **第二期（扩展能力）**：六个模块均已完成代码开发。电子书中的 MOBI / AZW3 依赖 Calibre，实际转换待验证。其余待验收项见末尾。
+- **第二期（扩展能力）**：六个模块均已完成代码开发。本机已安装 Calibre，EPUB 与 MOBI、AZW3 四个方向已通过双语样书实测。其余待验收项见末尾。
 
 ## 已完成功能清单（Phase 1）
 - [x] 插件化引擎架构（`MediaFormat`、`ConversionOptions`、`ConversionEngine`、`EngineRegistry`）
@@ -46,10 +46,13 @@
   - 新增 EbookEngine、EPUBReader 和 CalibreEngine。优先使用本机 ebook-convert，未安装时内置 EPUB ↔ TXT / PDF 纯文字转换。TXT 支持 UTF-8、带 BOM 的 UTF-16，生成 EPUB 3；读取时按 OPF spine 顺序提取 XHTML 正文。扫描 PDF 需先生成可搜索 PDF。
   - 设置页显示引擎状态并提供 Calibre 下载入口，安装后重启格转可启用 EPUB ↔ MOBI / AZW3。不支持 DRM 保护文件。
   - 一轮 swift test 21/21 通过，包含 EPUB 与 TXT/PDF 往返、长文本和章节顺序、Calibre 路由和替身进程参数检查。Release 打包和签名校验通过。
+- **2026-12-18（Calibre 安装与实测）**：
+  - 安装 Calibre 9.21.0 至 /Applications/calibre.app，安装包 SHA-256、开发者签名及 macOS 公证检查通过。
+  - 使用格转 Release 核心的 EngineRegistry 自动定位 ebook-convert，双语样书 EPUB → MOBI → EPUB、EPUB → AZW3 → EPUB 各执行一次。文件头版本分别为 6、8，回转后用内置 EPUBReader 核对四段中英文内容与顺序均通过。MOBI 回转多出目录，AZW3 段间空行变化。未改应用代码，未重跑全套测试。
 
 ## 待验证与下一步
 - 二期尚未手工验证界面、真实双语字幕与播放器兼容性，以及长视频裁剪和序列帧导出体验。第一期待验证事项仍保留。
 - 复杂 SVG 的滤镜、字体和外部资源渲染，以及 Windows 对 ICO 的显示效果尚未实测。
 - Markdown 模块待实测真实网页、Word/Pages 打开与复杂文档排版。
 - OCR 尚未手工验证真实扫描件、多栏文字、倾斜页面或超长文档，首次 Vision 识别在测试环境约耗时 27 秒。
-- 本机未安装 Calibre，未测试真实 MOBI、AZW3 编解码或 Calibre 排版。内置转换不保留图片与原版式，需用真实 EPUB 和阅读器验证兼容性。
+- 电子书仍待验证复杂图文书籍排版、格转界面及实体阅读器显示。内置转换不保留图片与原版式，需用真实 EPUB 和阅读器验证兼容性。
