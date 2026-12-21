@@ -8,7 +8,9 @@ struct EngineSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("转换引擎").font(.title2.weight(.semibold))
+            Text("设置").font(.title2.weight(.semibold))
+            SaveLocationPicker()
+            Text("转换引擎").font(.headline)
             ScrollView {
                 VStack(spacing: 0) {
                     row("FFmpeg 7.1（内置）", "视频、动图、序列帧与音频转换", state.registry.ffmpeg.isAvailable)
@@ -40,7 +42,7 @@ struct EngineSettingsView: View {
                 }
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
             }
-            .frame(height: 410)
+            .frame(height: 345)
 
             Picker("Office 转 PDF", selection: $state.officePreference) {
                 ForEach(OfficeEnginePreference.allCases) { Text($0.displayName).tag($0) }

@@ -40,8 +40,8 @@ struct ContentView: View {
             ToolbarItemGroup {
                 Button { state.openPanel() } label: { Label("添加文件", systemImage: "plus") }
                     .help("添加文件或文件夹（⌘O）")
-                Button { state.showEngines = true } label: { Label("转换引擎", systemImage: "gearshape.2") }
-                    .help("查看转换引擎状态")
+                Button { state.showEngines = true } label: { Label("设置", systemImage: "gearshape.2") }
+                    .help("设置保存位置和转换引擎")
             }
         }
         .navigationTitle("格转")
@@ -144,20 +144,7 @@ struct BottomBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "folder").foregroundStyle(.secondary)
-            Picker("保存到", selection: $state.outputMode) {
-                Text("原文件所在文件夹").tag(OutputMode.sameFolder)
-                Text(state.customDirectory?.lastPathComponent ?? "自定义文件夹…").tag(OutputMode.custom)
-            }
-            .labelsHidden()
-            .frame(maxWidth: 240, alignment: .leading)
-            .help(state.outputMode == .custom ? state.customDirectory?.path ?? "选择保存位置" : "每个结果保存到各自的原文件夹")
-            .onChange(of: state.outputMode) { _, mode in
-                if mode == .custom && state.customDirectory == nil { state.chooseOutputDirectory() }
-                if mode == .custom && state.customDirectory == nil { state.outputMode = .sameFolder }
-            }
-            if state.outputMode == .custom {
-                Button("更改…") { state.chooseOutputDirectory() }.controlSize(.small)
-            }
+            SaveLocationPicker().labelsHidden()
             Spacer()
             if state.jobs.contains(where: { $0.status.isFinished }) {
                 Button("清除已完成") { state.clearFinished() }
@@ -178,5 +165,42 @@ struct BottomBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+}
+
+struct SaveLocationPicker: View {
+    @EnvironmentObject var state: AppState
+
+    private var hint: String {
+        switch state.outputMode {
+        case .ask: return "开始转换前选择保存位置，批量任务只询问一次"
+        case .sameFolder: return "保存到各自的原文件夹，合并结果以第一张图片为准"
+        case .custom: return state.customDirectory?.path ?? "选择固定文件夹"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("保存位置", selection: Binding(
+                get: { state.outputMode },
+                set: { mode in
+                    if mode == .custom && state.customDirectory == nil {
+                        state.chooseOutputDirectory()
+                    } else {
+                        state.outputMode = mode
+                    }
+                }
+            )) {
+                Text("每次转换前询问").tag(OutputMode.ask)
+                Text("原文件所在文件夹").tag(OutputMode.sameFolder)
+                Text(state.customDirectory.map { "固定文件夹：\($0.lastPathComponent)" } ?? "指定固定文件夹…")
+                    .tag(OutputMode.custom)
+            }
+            .frame(maxWidth: 260, alignment: .leading)
+            .help(hint)
+            if state.outputMode == .custom {
+                Button("更改…") { state.chooseOutputDirectory() }.controlSize(.small)
+            }
+        }
     }
 }

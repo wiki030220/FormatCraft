@@ -78,6 +78,9 @@ struct InspectorView: View {
             .padding(18)
         }
         .id(t)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            OutputSizeBar(job: job)
+        }
         .background(.background.secondary)
     }
 

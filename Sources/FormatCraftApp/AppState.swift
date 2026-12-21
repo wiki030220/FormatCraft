@@ -4,7 +4,7 @@ import FormatCraftCore
 
 struct Job: Identifiable, Equatable {
     enum Status: Equatable {
-        case ready, queued
+        case ready, queued(URL)
         case running(Double, String)
         case done([URL])
         case failed(String)
@@ -37,7 +37,7 @@ struct Job: Identifiable, Equatable {
 }
 
 enum OutputMode: String, CaseIterable, Identifiable {
-    case sameFolder, custom
+    case ask, sameFolder, custom
     var id: String { rawValue }
 }
 
@@ -48,7 +48,7 @@ final class AppState: ObservableObject {
     @Published var jobs: [Job] = []
     @Published var selection: Job.ID?
     @Published var outputMode: OutputMode {
-        didSet { UserDefaults.standard.set(outputMode.rawValue, forKey: "outputMode") }
+        didSet { UserDefaults.standard.set(outputMode.rawValue, forKey: "saveLocationMode") }
     }
     @Published var customDirectory: URL? {
         didSet { UserDefaults.standard.set(customDirectory?.path, forKey: "customDirectory") }
@@ -64,7 +64,7 @@ final class AppState: ObservableObject {
     @Published var showEngines = false
 
     private(set) var registry: EngineRegistry
-    private var tasks: [Job.ID: (token: UUID, task: Task<Void, Never>)] = [:]
+    private var tasks: [Job.ID: (token: UUID, destination: String, task: Task<Void, Never>)] = [:]
     let maxConcurrent = 2
 
     private init() {
@@ -72,8 +72,13 @@ final class AppState: ObservableObject {
         let pref = OfficeEnginePreference(rawValue: d.string(forKey: "officePreference") ?? "") ?? .iWork
         officePreference = pref
         registry = EngineRegistry(officePreference: pref)
-        outputMode = OutputMode(rawValue: d.string(forKey: "outputMode") ?? "") ?? .sameFolder
-        customDirectory = d.string(forKey: "customDirectory").map { URL(fileURLWithPath: $0) }
+        // 旧版默认保存到源目录。保留明确指定的固定目录，其余首次升级默认询问。
+        let directory = d.string(forKey: "customDirectory").map { URL(fileURLWithPath: $0) }
+        customDirectory = directory
+        let previous = OutputMode(rawValue: d.string(forKey: "outputMode") ?? "")
+        let saved = OutputMode(rawValue: d.string(forKey: "saveLocationMode") ?? "")
+        let mode = saved ?? (previous == .custom ? .custom : .ask)
+        outputMode = mode == .custom && directory == nil ? .ask : mode
     }
 
     // MARK: 添加文件
@@ -87,16 +92,27 @@ final class AppState: ObservableObject {
         if panel.runModal() == .OK { add(urls: panel.urls) }
     }
 
-    func chooseOutputDirectory() {
+    private func selectFolder(initial: URL?, count: Int? = nil) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "选择"
-        if panel.runModal() == .OK, let url = panel.url {
-            customDirectory = url
-            outputMode = .custom
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = initial
+        if let count {
+            panel.message = count == 1 ? "选择转换结果的保存位置" : "为本次 \(count) 个任务选择保存位置"
+            panel.prompt = "开始转换"
+        } else {
+            panel.message = "选择固定保存文件夹"
+            panel.prompt = "选择"
         }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    func chooseOutputDirectory() {
+        guard let url = selectFolder(initial: customDirectory) else { return }
+        customDirectory = url
+        outputMode = .custom
     }
 
     func add(urls: [URL]) {
@@ -182,14 +198,32 @@ final class AppState: ObservableObject {
     }
 
     func start(_ id: Job.ID) {
-        guard let i = index(id), !jobs[i].status.isActive else { return }
-        jobs[i].status = .queued
-        pump()
+        enqueue(jobs.filter { $0.id == id && !$0.status.isActive })
     }
 
     func startAll() {
-        for i in jobs.indices where !jobs[i].status.isActive && !jobs[i].status.isFinished {
-            jobs[i].status = .queued
+        enqueue(jobs.filter { !$0.status.isActive && !$0.status.isFinished })
+    }
+
+    private func enqueue(_ pending: [Job]) {
+        guard let first = pending.first else { return }
+        let folder: URL?
+        switch outputMode {
+        case .ask:
+            let initial = first.inputs[0].deletingLastPathComponent()
+            guard let selected = selectFolder(initial: initial, count: pending.count) else { return }
+            folder = selected
+        case .sameFolder:
+            folder = nil
+        case .custom:
+            guard let customDirectory else { return }
+            folder = customDirectory
+        }
+        // 弹窗取消不入队。确认后保存当次选择，之后切换偏好不会影响队列。
+        let ids = Set(pending.map(\.id))
+        for i in jobs.indices where ids.contains(jobs[i].id) && !jobs[i].status.isActive {
+            let destination = folder ?? jobs[i].inputs[0].deletingLastPathComponent()
+            jobs[i].status = .queued(destination)
         }
         pump()
     }
@@ -226,28 +260,25 @@ final class AppState: ObservableObject {
 
     func move(from: IndexSet, to: Int) { jobs.move(fromOffsets: from, toOffset: to) }
 
-    func outputDirectory(for job: Job) -> URL {
-        if outputMode == .custom, let dir = customDirectory { return dir }
-        return job.inputs[0].deletingLastPathComponent()
-    }
-
     private func pump() {
         // 取消后等待引擎清理输出，避免立即重试时与旧任务争用同一路径。
-        var slots = maxConcurrent - tasks.count
-        for job in jobs where slots > 0 && job.status == .queued && tasks[job.id] == nil {
-            slots -= 1
-            run(job)
+        for job in jobs {
+            guard tasks.count < maxConcurrent else { break }
+            guard case .queued(let folder) = job.status, tasks[job.id] == nil else { continue }
+            let request = ConversionRequest(
+                inputs: job.inputs, target: job.target, outputDirectory: folder,
+                options: job.options,
+                outputBaseName: job.isMerge ? job.inputs[0].deletingPathExtension().lastPathComponent + "_合并" : nil)
+            // 同目录同名任务串行，让后一项在前一项落盘后再分配唯一文件名。
+            let key = folder.resolvingSymlinksInPath().appendingPathComponent(request.baseName).path.lowercased()
+            guard !tasks.values.contains(where: { $0.destination == key }) else { continue }
+            run(job.id, request: request, destination: key)
         }
     }
 
-    private func run(_ job: Job) {
-        guard let i = index(job.id) else { return }
+    private func run(_ id: Job.ID, request: ConversionRequest, destination: String) {
+        guard let i = index(id) else { return }
         jobs[i].status = .running(0, "准备中")
-        let id = job.id
-        let request = ConversionRequest(
-            inputs: job.inputs, target: job.target, outputDirectory: outputDirectory(for: job),
-            options: job.options,
-            outputBaseName: job.isMerge ? job.inputs[0].deletingPathExtension().lastPathComponent + "_合并" : nil)
         let registry = self.registry
         let token = UUID()
         let task = Task.detached(priority: .userInitiated) {
@@ -264,7 +295,7 @@ final class AppState: ObservableObject {
             }
             await MainActor.run { AppState.shared.finish(id, status) }
         }
-        tasks[id] = (token, task)
+        tasks[id] = (token, destination, task)
     }
 
     private func updateProgress(_ id: Job.ID, _ token: UUID, _ f: Double, _ stage: String) {

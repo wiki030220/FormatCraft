@@ -491,3 +491,52 @@ extension EngineTests {
         XCTAssertEqual(audioDuration ?? 0, 0.8, accuracy: 0.1)
     }
 }
+
+extension EngineTests {
+    func testSizeEstimateAdjustments() async throws {
+        let video = try await makeVideo("估算.mp4")
+        let info = try await SizeSource.read([video], source: .mp4, ffmpeg: registry.ffmpeg.executable)
+        var o = ConversionOptions()
+        func estimate(_ target: MediaFormat) throws -> SizeSource.Estimate {
+            try XCTUnwrap(info.estimate(source: .mp4, target: target, options: o))
+        }
+        let full = try estimate(.mp4)
+        o.maxVideoShortSide = 180
+        let small = try estimate(.mp4)
+        XCTAssertLessThan(small.upper, full.upper)
+        o.videoQuality = .high
+        XCTAssertGreaterThan(try estimate(.mp4).upper, small.upper)
+        o.trimMP4 = true
+        o.mp4Clip = ClipSelection(start: 0.5, end: 1)
+        XCTAssertLessThan(try estimate(.mp4).upper, small.upper)
+        let gif = try estimate(.gif)
+        o.clipEnd = 1
+        XCTAssertEqual(try estimate(.gif).upper, gif.upper / 2, accuracy: 1)
+        o.gifFPS = 10
+        XCTAssertLessThan(try estimate(.gif).upper, gif.upper / 2)
+        o.audioBitrate = 128
+        XCTAssertEqual(try estimate(.mp3).lower, 32_000, accuracy: 500)
+        o.audioBitrate = 256
+        XCTAssertEqual(try estimate(.mp3).lower, 64_000, accuracy: 1000)
+    }
+
+    func testImageAndPDFEstimates() async throws {
+        let image = try makeImage("photo.png", type: .png)
+        let photo = try await SizeSource.read([image], source: .png, ffmpeg: nil)
+        var o = ConversionOptions()
+        let full = try XCTUnwrap(photo.estimate(source: .png, target: .jpg, options: o))
+        o.maxDimension = 150
+        let small = try XCTUnwrap(photo.estimate(source: .png, target: .jpg, options: o))
+        XCTAssertEqual(small.upper, full.upper / 4, accuracy: 1)
+        o.imageQuality = 0.5
+        let low = try XCTUnwrap(photo.estimate(source: .png, target: .jpg, options: o))
+        XCTAssertLessThan(low.upper, small.upper)
+        let pdf = try await SizeSource.read([makePDF(pages: 2)], source: .pdf, ffmpeg: nil)
+        o.pdfDPI = 150
+        let a = try XCTUnwrap(pdf.estimate(source: .pdf, target: .png, options: o))
+        o.pdfDPI = 300
+        let b = try XCTUnwrap(pdf.estimate(source: .pdf, target: .png, options: o))
+        XCTAssertEqual(b.upper, 4 * a.upper, accuracy: 4)
+        XCTAssertNil(pdf.estimate(source: .pdf, target: .docx, options: o))
+    }
+}
