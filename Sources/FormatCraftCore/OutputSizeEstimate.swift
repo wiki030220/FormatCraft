@@ -3,7 +3,7 @@ import ImageIO
 import PDFKit
 import AppKit
 
-/// 一次读取素材属性；调整参数时只做内存计算，不写出试编码文件。
+/// 一次读取素材属性，参数变化时先快速估算，后台抽样结果可进一步校正。
 public struct SizeSource: Sendable {
     var width = 0.0
     var height = 0.0
@@ -13,7 +13,7 @@ public struct SizeSource: Sendable {
     var sampleRate = 0.0
     var area = 0.0
     var pageCount = 0
-    var sourceBytes = 0.0
+    public private(set) var sourceBytes = 0.0
 
     public static func read(_ urls: [URL], source: MediaFormat, ffmpeg: URL?) async throws -> SizeSource {
         guard let first = urls.first else { throw ConversionError.failed("无输入文件") }
@@ -93,6 +93,17 @@ public struct SizeSource: Sendable {
         public let lower: Int64
         public let upper: Int64
         public let detail: String
+
+        /// 对跨度较大的压缩率区间使用几何平均值，作为抽样前的初值。
+        public var bytes: Int64 {
+            lower == upper ? lower : Int64(sqrt(Double(lower) * Double(upper)).rounded())
+        }
+
+        public func change(from original: Double) -> (bytes: Int64, percent: Double)? {
+            guard original > 0, original < Double(Int64.max) else { return nil }
+            let delta = bytes - Int64(original)
+            return (delta, Double(delta) / original * 100)
+        }
     }
 
     public func estimate(source: MediaFormat, target: MediaFormat, options o: ConversionOptions) -> Estimate? {

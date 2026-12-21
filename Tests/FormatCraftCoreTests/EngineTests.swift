@@ -540,3 +540,41 @@ extension EngineTests {
         XCTAssertNil(pdf.estimate(source: .pdf, target: .docx, options: o))
     }
 }
+
+extension EngineTests {
+    func testSampledSizeAndSavings() async throws {
+        let input = try makeImage("sample.png", type: .png)
+        let source = try await SizeSource.read([input], source: .png, ffmpeg: nil)
+        let result = try await source.sampledEstimate(inputs: [input], source: .png, target: .jpg,
+                                                     options: .init(), registry: registry)
+        let estimate = try XCTUnwrap(result)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["sample.png"])
+        let output = try await convert([input], .jpg)[0]
+        XCTAssertEqual(estimate.bytes, Int64(try size(output)))
+        XCTAssertEqual(estimate.change(from: Double(estimate.bytes) * 2)?.percent, -50)
+        XCTAssertEqual(estimate.change(from: Double(estimate.bytes) / 2)?.percent, 100)
+        XCTAssertEqual(estimate.change(from: Double(estimate.bytes))?.bytes, 0)
+        XCTAssertNil(estimate.change(from: 0))
+    }
+
+    func testVideoSampleAgainstExport() async throws {
+        let input = dir.appendingPathComponent("movement.mp4")
+        try await ff(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=6", "-preset", "ultrafast", input.path])
+        let source = try await SizeSource.read([input], source: .mp4, ffmpeg: registry.ffmpeg.executable)
+        for target in [MediaFormat.mp4, .gif, .jpg] {
+            var options = ConversionOptions()
+            options.maxVideoShortSide = 240
+            options.clipStart = 1
+            options.clipEnd = 4
+            options.gifFPS = 10
+            let result = try await source.sampledEstimate(inputs: [input], source: .mp4, target: target,
+                                                         options: options, registry: registry)
+            let estimate = try XCTUnwrap(result)
+            let output = try await convert([input], target, options)[0]
+            let files = target == .jpg ? try FileManager.default.contentsOfDirectory(at: output, includingPropertiesForKeys: nil) : [output]
+            let actual = try files.reduce(0) { try $0 + size($1) }
+            print("Size check \(target): \(estimate.bytes) estimated vs \(actual) actual")
+            XCTAssertEqual(Double(estimate.bytes) / Double(actual), 1, accuracy: 0.25)
+        }
+    }
+}
