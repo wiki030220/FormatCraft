@@ -20,6 +20,11 @@ struct FormatCraftApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("添加文件…") { state.openPanel() }.keyboardShortcut("o")
             }
+            CommandGroup(after: .pasteboard) {
+                Button("全选任务") { state.selectAll() }
+                    .keyboardShortcut("a", modifiers: .command)
+                    .disabled(state.jobs.isEmpty)
+            }
             CommandMenu("转换") {
                 Button("开始全部转换") { state.startAll() }
                     .keyboardShortcut(.return, modifiers: .command)

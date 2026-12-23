@@ -67,10 +67,42 @@ struct OutputSizeBar: View {
         .help(estimate.detail + "。按完整原文件比较，实际大小可能随内容变化。")
     }
 
+    @ViewBuilder private func completedBar(_ result: ConversionResult) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("实际大小").foregroundStyle(.secondary)
+                Spacer(minLength: 2)
+                Text(size(result.outputBytes)).fontWeight(.semibold)
+                if let pct = result.changePercent {
+                    let smaller = result.deltaBytes < 0
+                    let label = result.deltaBytes == 0 ? "不变" : (smaller ? "缩小 " : "增大 ") + percent(pct)
+                    Text(label).font(.caption.weight(.semibold))
+                        .foregroundStyle(result.deltaBytes == 0 ? Color.secondary : (smaller ? .accentGreen : .orange))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.quaternary, in: Capsule())
+                }
+            }
+            HStack {
+                Text((job.isMerge ? "原文件合计 " : "原文件 ") + size(result.inputBytes))
+                Spacer()
+                if result.deltaBytes != 0 {
+                    Text((result.deltaBytes < 0 ? "节省 " : "增加 ") + size(abs(result.deltaBytes)))
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+            ForEach(result.notes, id: \.self) { note in
+                Text(note).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if !job.status.isFinished {
-                Divider()
+            Divider()
+            if case .done(let result) = job.status {
+                completedBar(result)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+            } else {
                 Group {
                     if let estimate, let source {
                         comparison(estimate, original: source.sourceBytes)

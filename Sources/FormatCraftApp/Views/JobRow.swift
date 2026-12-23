@@ -25,7 +25,8 @@ struct JobRow: View {
                 set: { target in
                     guard !job.status.isActive else { return }
                     job.target = target
-                    state.selection = job.id
+                    state.applyRememberedOptions(for: job.id, target: target)
+                    state.selection = [job.id]
                 }
             )) {
                 ForEach(job.targets) { format in
@@ -41,7 +42,7 @@ struct JobRow: View {
         }
         .padding(.vertical, 6)
         .contextMenu {
-            if case .done(let urls) = job.status { Button("在 Finder 中显示") { state.reveal(urls) } }
+            if case .done(let result) = job.status { Button("在 Finder 中显示") { state.reveal(result.outputs) } }
             Button("在 Finder 中显示原文件") { state.reveal(job.inputs) }
             Divider()
             Button("移除", role: .destructive) { state.remove(job.id) }
@@ -59,9 +60,18 @@ struct JobRow: View {
                 ProgressView(value: f).frame(maxWidth: 220)
                 Text("\(stage) \(Int(f * 100))%").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-        case .done(let urls):
-            Label(doneText(urls), systemImage: "checkmark.circle.fill")
-                .font(.caption).foregroundStyle(isSelected ? Color.white : Color.accentGreen).lineLimit(1)
+        case .done(let result):
+            HStack(spacing: 6) {
+                Label(doneText(result), systemImage: "checkmark.circle.fill")
+                    .font(.caption).foregroundStyle(isSelected ? Color.white : Color.accentGreen).lineLimit(1)
+                if let pct = result.changePercent, result.deltaBytes != 0 {
+                    let smaller = result.deltaBytes < 0
+                    let text = String(format: smaller ? "缩小 %.1f%%" : "增大 %.1f%%", abs(pct))
+                    Text(text)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isSelected ? Color.white : (smaller ? Color.accentGreen : Color.orange))
+                }
+            }
         case .failed(let msg):
             Label(msg, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption).foregroundStyle(isSelected ? Color.white : Color.red).lineLimit(2).help(msg)
@@ -75,11 +85,13 @@ struct JobRow: View {
         case .queued, .running:
             Button { state.cancel(job.id) } label: { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.borderless).help("取消")
-        case .done(let urls):
+        case .done(let result):
             HStack(spacing: 10) {
-                Button { NSWorkspace.shared.open(urls[0]) } label: { Image(systemName: "eye") }
-                    .buttonStyle(.borderless).help("打开结果")
-                Button { state.reveal(urls) } label: { Image(systemName: "magnifyingglass.circle") }
+                if let first = result.outputs.first {
+                    Button { NSWorkspace.shared.open(first) } label: { Image(systemName: "eye") }
+                        .buttonStyle(.borderless).help("打开结果")
+                }
+                Button { state.reveal(result.outputs) } label: { Image(systemName: "magnifyingglass.circle") }
                     .buttonStyle(.borderless).help("在 Finder 中显示")
             }
         default:
@@ -99,16 +111,16 @@ struct JobRow: View {
         return "\(size) · \(folder)"
     }
 
-    func doneText(_ urls: [URL]) -> String {
-        guard let first = urls.first else { return "完成" }
+    func doneText(_ result: ConversionResult) -> String {
+        guard let first = result.outputs.first else { return "完成" }
+        let sizeStr = ByteCountFormatter.string(fromByteCount: result.outputBytes, countStyle: .file)
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir)
         if isDir.boolValue {
             let n = (try? FileManager.default.contentsOfDirectory(atPath: first.path).count) ?? 0
-            return "完成 · \(n) 个文件 → \(first.lastPathComponent)"
+            return "完成 · \(n) 个文件（\(sizeStr)）"
         }
-        let bytes = (try? first.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        return "完成 · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) → \(first.lastPathComponent)"
+        return "完成 · \(sizeStr) → \(first.lastPathComponent)"
     }
 }
 

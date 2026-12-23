@@ -639,4 +639,53 @@ extension EngineTests {
         XCTAssertTrue(IWorkEngine.script.contains("close d saving no"))
         XCTAssertFalse(IWorkEngine.script.lowercased().contains("quit"))
     }
+
+    // MARK: Phase 3.2 批量兼容、参数记忆与历史
+
+    func testCompatibleBatchApplyPreservesClips() {
+        var template = ConversionOptions()
+        template.videoQuality = .high
+        template.maxVideoShortSide = 720
+        template.trimMP4 = true
+        template.mp4Clip = ClipSelection(start: 3, end: 9)
+        template.clipStart = 2
+        template.clipEnd = 6
+
+        var target = ConversionOptions()
+        target.mp4Clip = ClipSelection(start: 10, end: 20)
+        target.trimMP4 = false
+
+        let merged = target.applyingCompatible(from: template, sourceCategory: .video, target: .mp4)
+        XCTAssertEqual(merged.videoQuality, .high)
+        XCTAssertEqual(merged.maxVideoShortSide, 720)
+        XCTAssertFalse(merged.trimMP4)
+        XCTAssertEqual(merged.mp4Clip, ClipSelection(start: 10, end: 20))
+    }
+
+    func testParameterMemoryAndHistoryStore() throws {
+        var mem = ParameterMemory()
+        var opts = ConversionOptions()
+        opts.imageQuality = 0.72
+        opts.maxDimension = 1920
+        opts.clipStart = 5
+        mem.record(source: .heic, target: .jpg, options: opts)
+        XCTAssertEqual(mem.preferredTarget(for: .heic, available: [.jpg, .png]), .jpg)
+        let restored = mem.options(for: .heic, target: .jpg)
+        XCTAssertEqual(restored.imageQuality, 0.72, accuracy: 0.001)
+        XCTAssertEqual(restored.maxDimension, 1920)
+        XCTAssertEqual(restored.clipStart, 0)
+
+        let histFile = dir.appendingPathComponent("history.json")
+        let store = HistoryStore(fileURL: histFile, maxCount: 3)
+        let items = (0..<5).map { i in
+            HistoryRecord(sourceName: "f\(i).png", sourcePaths: ["/tmp/f\(i).png"],
+                          sourceFormat: .png, targetFormat: .jpg,
+                          inputBytes: 1000, outputBytes: 400, outputPaths: ["/tmp/f\(i).jpg"],
+                          elapsedSeconds: 0.5, succeeded: true)
+        }
+        store.save(items)
+        let loaded = store.load()
+        XCTAssertEqual(loaded.count, 3)
+        XCTAssertEqual(loaded[0].changePercent ?? 0, -60, accuracy: 0.1)
+    }
 }

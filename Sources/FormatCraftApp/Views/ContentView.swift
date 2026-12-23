@@ -11,13 +11,17 @@ struct ContentView: View {
                 Group {
                     if state.jobs.isEmpty { EmptyDropView() } else { QueueView() }
                 }
-                .frame(minWidth: state.selection == nil ? 0 : 500, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: state.selection.isEmpty ? 0 : 500, maxWidth: .infinity, maxHeight: .infinity)
 
-                if let id = state.selection, let job = state.binding(id) {
+                if let id = state.primarySelection, let job = state.binding(id) {
                     Divider()
                     InspectorView(job: job)
                         .frame(minWidth: 340, idealWidth: 380, maxWidth: 460)
                         .id(id)
+                } else if state.selection.count > 1 {
+                    Divider()
+                    MultiSelectionInspectorView()
+                        .frame(minWidth: 340, idealWidth: 380, maxWidth: 460)
                 }
             }
             Divider()
@@ -40,13 +44,16 @@ struct ContentView: View {
             ToolbarItemGroup {
                 Button { state.openPanel() } label: { Label("添加文件", systemImage: "plus") }
                     .help("添加文件或文件夹（⌘O）")
+                Button { state.showHistory = true } label: { Label("历史记录", systemImage: "clock.arrow.circlepath") }
+                    .help("查看转换历史")
                 Button { state.showEngines = true } label: { Label("设置", systemImage: "gearshape.2") }
-                    .help("设置保存位置和转换引擎")
+                    .help("设置保存位置、参数记忆和转换引擎")
             }
         }
         .navigationTitle("格转")
         .navigationSubtitle(state.jobs.isEmpty ? "本地格式转换" : "\(state.jobs.count) 个任务")
         .sheet(isPresented: $state.showEngines) { EngineSettingsView().environmentObject(state) }
+        .sheet(isPresented: $state.showHistory) { HistoryView().environmentObject(state) }
         .alert("提示", isPresented: Binding(get: { state.notice != nil }, set: { if !$0 { state.notice = nil } })) {
             Button("好") { state.notice = nil }
         } message: { Text(state.notice ?? "") }
@@ -114,12 +121,12 @@ struct QueueView: View {
         VStack(spacing: 0) {
             List(selection: $state.selection) {
                 ForEach($state.jobs) { $job in
-                    JobRow(job: $job, isSelected: state.selection == job.id).tag(job.id)
+                    JobRow(job: $job, isSelected: state.selection.contains(job.id)).tag(job.id)
                 }
                 .onMove { state.move(from: $0, to: $1) }
             }
             .listStyle(.inset(alternatesRowBackgrounds: false))
-            .onDeleteCommand { if let s = state.selection { state.remove(s) } }
+            .onDeleteCommand { state.removeSelected() }
 
             if state.mergeableImages.count >= 2 {
                 Divider()

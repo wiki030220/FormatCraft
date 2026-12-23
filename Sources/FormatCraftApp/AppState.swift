@@ -6,7 +6,7 @@ struct Job: Identifiable, Equatable {
     enum Status: Equatable {
         case ready, queued(URL)
         case running(Double, String)
-        case done([URL])
+        case done(ConversionResult)
         case failed(String)
         case cancelled
 
@@ -15,6 +15,10 @@ struct Job: Identifiable, Equatable {
         }
         var isFinished: Bool {
             switch self { case .done: return true; default: return false }
+        }
+        var outputs: [URL]? {
+            if case .done(let result) = self { return result.outputs }
+            return nil
         }
     }
 
@@ -46,7 +50,7 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     @Published var jobs: [Job] = []
-    @Published var selection: Job.ID?
+    @Published var selection: Set<Job.ID> = []
     @Published var outputMode: OutputMode {
         didSet { UserDefaults.standard.set(outputMode.rawValue, forKey: "saveLocationMode") }
     }
@@ -60,10 +64,20 @@ final class AppState: ObservableObject {
             refreshTargets()
         }
     }
+    @Published var rememberParameters: Bool {
+        didSet { UserDefaults.standard.set(rememberParameters, forKey: "rememberParameters") }
+    }
+    @Published var recordHistory: Bool {
+        didSet { UserDefaults.standard.set(recordHistory, forKey: "recordHistory") }
+    }
+    @Published var history: [HistoryRecord] = []
     @Published var notice: String?
     @Published var showEngines = false
+    @Published var showHistory = false
 
     private(set) var registry: EngineRegistry
+    private var parameterMemory = ParameterMemory()
+    private let historyStore = HistoryStore()
     private var tasks: [Job.ID: (token: UUID, destination: String, task: Task<Void, Never>)] = [:]
     let maxConcurrent = 2
 
@@ -72,13 +86,93 @@ final class AppState: ObservableObject {
         let pref = OfficeEnginePreference(rawValue: d.string(forKey: "officePreference") ?? "") ?? .iWork
         officePreference = pref
         registry = EngineRegistry(officePreference: pref)
-        // 旧版默认保存到源目录。保留明确指定的固定目录，其余首次升级默认询问。
         let directory = d.string(forKey: "customDirectory").map { URL(fileURLWithPath: $0) }
         customDirectory = directory
         let previous = OutputMode(rawValue: d.string(forKey: "outputMode") ?? "")
         let saved = OutputMode(rawValue: d.string(forKey: "saveLocationMode") ?? "")
         let mode = saved ?? (previous == .custom ? .custom : .ask)
         outputMode = mode == .custom && directory == nil ? .ask : mode
+        rememberParameters = d.object(forKey: "rememberParameters") as? Bool ?? true
+        recordHistory = d.object(forKey: "recordHistory") as? Bool ?? true
+        if let data = d.data(forKey: "parameterMemory"),
+           let mem = try? JSONDecoder().decode(ParameterMemory.self, from: data) {
+            parameterMemory = mem
+        }
+        history = historyStore.load()
+    }
+
+    var primarySelection: Job.ID? {
+        selection.count == 1 ? selection.first : nil
+    }
+
+    var selectedJobs: [Job] {
+        jobs.filter { selection.contains($0.id) }
+    }
+
+    // MARK: 参数记忆
+
+    private func persistMemory() {
+        if let data = try? JSONEncoder().encode(parameterMemory) {
+            UserDefaults.standard.set(data, forKey: "parameterMemory")
+        }
+    }
+
+    func resetParameterMemory() {
+        parameterMemory = ParameterMemory()
+        UserDefaults.standard.removeObject(forKey: "parameterMemory")
+        notice = "已恢复默认转换参数记忆。"
+    }
+
+    func applyRememberedOptions(for id: Job.ID, target: MediaFormat) {
+        guard rememberParameters, let i = index(id), !jobs[i].status.isActive else { return }
+        let remembered = parameterMemory.options(for: jobs[i].source, target: target)
+        jobs[i].options = jobs[i].options.applyingCompatible(
+            from: remembered, sourceCategory: jobs[i].source.category, target: target)
+    }
+
+    // MARK: 历史记录
+
+    private func appendHistory(_ record: HistoryRecord) {
+        guard recordHistory else { return }
+        history.insert(record, at: 0)
+        if history.count > historyStore.maxCount { history = Array(history.prefix(historyStore.maxCount)) }
+        historyStore.save(history)
+    }
+
+    func deleteHistory(id: HistoryRecord.ID) {
+        history.removeAll { $0.id == id }
+        historyStore.save(history)
+    }
+
+    func clearHistory() {
+        history.removeAll()
+        historyStore.save(history)
+    }
+
+    func reconvert(record: HistoryRecord) {
+        let urls = record.sourcePaths.map { URL(fileURLWithPath: $0) }
+        let existing = urls.filter { FileManager.default.isReadableFile(atPath: $0.path) }
+        guard !existing.isEmpty else {
+            notice = "找不到原文件「\(record.sourceName)」，可能已被移动或删除。"
+            return
+        }
+        if existing.count > 1 {
+            let job = Job(inputs: existing, source: record.sourceFormat,
+                          targets: [.pdf, .searchablePDF], target: record.targetFormat)
+            jobs.insert(job, at: 0)
+            selection = [job.id]
+        } else {
+            let targets = registry.targets(for: record.sourceFormat)
+            guard !targets.isEmpty else { notice = "当前引擎不支持该格式。"; return }
+            let target = targets.contains(record.targetFormat) ? record.targetFormat : targets[0]
+            var job = Job(inputs: existing, source: record.sourceFormat, targets: targets, target: target)
+            if rememberParameters {
+                job.options = parameterMemory.options(for: record.sourceFormat, target: target)
+            }
+            jobs.insert(job, at: 0)
+            selection = [job.id]
+        }
+        showHistory = false
     }
 
     // MARK: 添加文件
@@ -121,16 +215,20 @@ final class AppState: ObservableObject {
         for url in expand(urls) {
             guard let fmt = MediaFormat.detect(url) else { skipped += 1; continue }
             let targets = registry.targets(for: fmt)
-            guard let first = targets.first else {
+            guard let defaultTarget = targets.first else {
                 if fmt == .mobi || fmt == .azw3 { needsCalibre = true }
                 skipped += 1
                 continue
             }
             if jobs.contains(where: { !$0.isMerge && $0.inputs[0] == url && !$0.status.isFinished }) { continue }
-            let job = Job(inputs: [url], source: fmt, targets: targets, target: first)
+            let target = (rememberParameters ? parameterMemory.preferredTarget(for: fmt, available: targets) : nil) ?? defaultTarget
+            var job = Job(inputs: [url], source: fmt, targets: targets, target: target)
+            if rememberParameters {
+                job.options = parameterMemory.options(for: fmt, target: target)
+            }
             jobs.append(job)
             added += 1
-            if selection == nil { selection = job.id }
+            if selection.isEmpty { selection = [job.id] }
         }
         if skipped > 0 {
             notice = "已跳过 \(skipped) 个暂不支持的文件" + (added > 0 ? "，添加了 \(added) 个" : "")
@@ -176,7 +274,76 @@ final class AppState: ObservableObject {
         guard images.count >= 2 else { return }
         let job = Job(inputs: images.map { $0.inputs[0] }, source: images[0].source, targets: [.pdf, .searchablePDF], target: .pdf)
         jobs.insert(job, at: 0)
-        selection = job.id
+        selection = [job.id]
+    }
+
+    // MARK: 多选与批量操作
+
+    func selectAll() { selection = Set(jobs.map(\.id)) }
+
+    func startSelected() {
+        let targets = jobs.filter { selection.contains($0.id) && !$0.status.isActive }
+        enqueue(targets)
+    }
+
+    func cancelSelected() {
+        for id in selection { cancel(id) }
+    }
+
+    func removeSelected() {
+        let ids = selection
+        guard !ids.isEmpty else { return }
+        for id in ids { cancel(id) }
+        jobs.removeAll { ids.contains($0.id) }
+        selection.subtract(ids)
+        if selection.isEmpty, let first = jobs.first { selection = [first.id] }
+    }
+
+    /// 批量设置目标格式（仅作用于非活动且支持该目标的任务）
+    @discardableResult
+    func applyTarget(_ target: MediaFormat, to ids: Set<Job.ID>) -> Int {
+        var count = 0
+        for i in jobs.indices where ids.contains(jobs[i].id) && !jobs[i].status.isActive {
+            guard jobs[i].targets.contains(target) else { continue }
+            if jobs[i].target != target { jobs[i].target = target }
+            count += 1
+        }
+        return count
+    }
+
+    /// 将模板任务的兼容参数应用到指定任务集合（不复制单文件剪辑范围，不改活动任务）
+    @discardableResult
+    func applyCompatible(from template: Job, to ids: Set<Job.ID>, includeTarget: Bool = true) -> Int {
+        var count = 0
+        for i in jobs.indices where ids.contains(jobs[i].id) && !jobs[i].status.isActive && jobs[i].id != template.id {
+            if includeTarget && jobs[i].targets.contains(template.target) {
+                jobs[i].target = template.target
+            }
+            let effectiveTarget = jobs[i].target
+            let next = jobs[i].options.applyingCompatible(
+                from: template.options,
+                sourceCategory: jobs[i].source.category,
+                target: effectiveTarget
+            )
+            if jobs[i].options != next { jobs[i].options = next }
+            count += 1
+        }
+        return count
+    }
+
+    @discardableResult
+    func applyToSameCategory(from template: Job) -> Int {
+        let sameIDs = Set(jobs.filter { !$0.isMerge && $0.source.category == template.source.category && !$0.status.isActive }.map(\.id))
+        return applyCompatible(from: template, to: sameIDs, includeTarget: true)
+    }
+
+    func applyOptions(_ mutate: (inout ConversionOptions) -> Void, to ids: Set<Job.ID>, category: FormatCategory? = nil) {
+        for i in jobs.indices where ids.contains(jobs[i].id) && !jobs[i].status.isActive {
+            if let category, jobs[i].source.category != category { continue }
+            var copy = jobs[i].options
+            mutate(&copy)
+            jobs[i].options = copy
+        }
     }
 
     // MARK: 队列
@@ -184,6 +351,7 @@ final class AppState: ObservableObject {
     var pendingCount: Int { jobs.lazy.filter { !$0.status.isActive && !$0.status.isFinished }.count }
     var hasPending: Bool { pendingCount > 0 }
     var isBusy: Bool { jobs.contains { $0.status.isActive } }
+    var activeCount: Int { jobs.lazy.filter { $0.status.isActive }.count }
 
     func index(_ id: Job.ID) -> Int? { jobs.firstIndex { $0.id == id } }
 
@@ -219,12 +387,15 @@ final class AppState: ObservableObject {
             guard let customDirectory else { return }
             folder = customDirectory
         }
-        // 弹窗取消不入队。确认后保存当次选择，之后切换偏好不会影响队列。
         let ids = Set(pending.map(\.id))
         for i in jobs.indices where ids.contains(jobs[i].id) && !jobs[i].status.isActive {
             let destination = folder ?? jobs[i].inputs[0].deletingLastPathComponent()
+            if rememberParameters && !jobs[i].isMerge {
+                parameterMemory.record(source: jobs[i].source, target: jobs[i].target, options: jobs[i].options)
+            }
             jobs[i].status = .queued(destination)
         }
+        if rememberParameters { persistMemory() }
         pump()
     }
 
@@ -260,29 +431,28 @@ final class AppState: ObservableObject {
         ProcessRunner.terminateAll()
     }
 
-    var activeCount: Int { jobs.lazy.filter { $0.status.isActive }.count }
-
     func remove(_ id: Job.ID) {
         cancel(id)
         jobs.removeAll { $0.id == id }
-        if selection == id { selection = jobs.first?.id }
+        selection.remove(id)
+        if selection.isEmpty, let first = jobs.first { selection = [first.id] }
     }
 
     func clearFinished() {
         jobs.removeAll { $0.status.isFinished }
-        if let s = selection, index(s) == nil { selection = jobs.first?.id }
+        selection = selection.filter { id in jobs.contains { $0.id == id } }
+        if selection.isEmpty, let first = jobs.first { selection = [first.id] }
     }
 
     func removeAll() {
         cancelAll()
         jobs.removeAll()
-        selection = nil
+        selection.removeAll()
     }
 
     func move(from: IndexSet, to: Int) { jobs.move(fromOffsets: from, toOffset: to) }
 
     private func pump() {
-        // 取消后等待引擎清理输出，避免立即重试时与旧任务争用同一路径。
         for job in jobs {
             guard tasks.count < maxConcurrent else { break }
             guard case .queued(let folder) = job.status, tasks[job.id] == nil else { continue }
@@ -290,31 +460,61 @@ final class AppState: ObservableObject {
                 inputs: job.inputs, target: job.target, outputDirectory: folder,
                 options: job.options,
                 outputBaseName: job.isMerge ? job.inputs[0].deletingPathExtension().lastPathComponent + "_合并" : nil)
-            // 同目录同名任务串行，让后一项在前一项落盘后再分配唯一文件名。
             let key = folder.resolvingSymlinksInPath().appendingPathComponent(request.baseName).path.lowercased()
             guard !tasks.values.contains(where: { $0.destination == key }) else { continue }
-            run(job.id, request: request, destination: key)
+            run(job, request: request, destination: key)
         }
     }
 
-    private func run(_ id: Job.ID, request: ConversionRequest, destination: String) {
+    private func run(_ job: Job, request: ConversionRequest, destination: String) {
+        let id = job.id
         guard let i = index(id) else { return }
         jobs[i].status = .running(0, "准备中")
         let registry = self.registry
         let token = UUID()
+        let inputBytes = job.inputs.reduce(Int64(0)) { $0 + OutputPublisher.totalBytes($1) }
+        let startedAt = Date()
+        let sourceName = job.title
+        let sourcePaths = job.inputs.map(\.path)
+        let sourceFormat = job.source
+        let targetFormat = job.target
         let task = Task.detached(priority: .userInitiated) {
             let status: Job.Status
+            var record: HistoryRecord?
             do {
                 let outputs = try await registry.convert(request) { fraction, stage in
                     Task { @MainActor in AppState.shared.updateProgress(id, token, fraction, stage) }
                 }
-                status = .done(outputs)
+                let outputBytes = outputs.reduce(Int64(0)) { $0 + OutputPublisher.totalBytes($1) }
+                let elapsed = Date().timeIntervalSince(startedAt)
+                let notes = request.notes.all
+                let result = ConversionResult(
+                    outputs: outputs, inputBytes: inputBytes, outputBytes: outputBytes,
+                    elapsedSeconds: elapsed, notes: notes)
+                status = .done(result)
+                record = HistoryRecord(
+                    sourceName: sourceName, sourcePaths: sourcePaths,
+                    sourceFormat: sourceFormat, targetFormat: targetFormat,
+                    inputBytes: inputBytes, outputBytes: outputBytes,
+                    outputPaths: outputs.map(\.path), elapsedSeconds: elapsed,
+                    succeeded: true, notes: notes)
             } catch is CancellationError {
                 status = .cancelled
             } catch {
-                status = Task.isCancelled ? .cancelled : .failed(error.localizedDescription)
+                if Task.isCancelled {
+                    status = .cancelled
+                } else {
+                    let message = error.localizedDescription
+                    status = .failed(message)
+                    record = HistoryRecord(
+                        sourceName: sourceName, sourcePaths: sourcePaths,
+                        sourceFormat: sourceFormat, targetFormat: targetFormat,
+                        inputBytes: inputBytes, outputBytes: 0,
+                        outputPaths: [], elapsedSeconds: Date().timeIntervalSince(startedAt),
+                        succeeded: false, errorMessage: message)
+                }
             }
-            await MainActor.run { AppState.shared.finish(id, status) }
+            await MainActor.run { AppState.shared.finish(id, status, record: record) }
         }
         tasks[id] = (token, destination, task)
     }
@@ -324,9 +524,10 @@ final class AppState: ObservableObject {
         jobs[i].status = .running(f, stage)
     }
 
-    private func finish(_ id: Job.ID, _ status: Job.Status) {
+    private func finish(_ id: Job.ID, _ status: Job.Status, record: HistoryRecord?) {
         tasks[id] = nil
         if let i = index(id), case .running = jobs[i].status { jobs[i].status = status }
+        if let record { appendHistory(record) }
         pump()
         if !isBusy, jobs.contains(where: { $0.status.isFinished }) { NSApp.requestUserAttention(.informationalRequest) }
     }

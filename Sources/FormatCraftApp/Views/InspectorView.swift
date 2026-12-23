@@ -96,6 +96,15 @@ struct InspectorView: View {
             if let engine = state.registry.engine(for: job.isMerge ? [.png] : [job.source], target: t) {
                 Text("引擎：\(engine.displayName)").font(.caption2).foregroundStyle(.tertiary)
             }
+            let peers = state.jobs.filter { !$0.isMerge && $0.id != job.id && !$0.status.isActive && $0.source.category == job.source.category }
+            if !job.isMerge && !peers.isEmpty {
+                Button("应用到全部 \(job.source.category.displayName)（+\(peers.count)）") {
+                    let n = state.applyToSameCategory(from: job)
+                    if n > 0 { state.notice = "已将兼容的目标格式和参数应用到其余 \(n) 个\(job.source.category.displayName)任务（不影响各自剪辑片段）。" }
+                }
+                .controlSize(.small)
+                .disabled(locked)
+            }
         }
     }
 
