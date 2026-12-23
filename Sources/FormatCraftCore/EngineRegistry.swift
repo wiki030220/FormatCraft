@@ -86,7 +86,41 @@ public struct EngineRegistry: Sendable {
         guard let engine = engine(for: formats, target: request.target) else {
             throw ConversionError.unsupported("\(formats.first?.displayName ?? "?") → \(request.target.displayName)")
         }
-        try FileManager.default.createDirectory(at: request.outputDirectory, withIntermediateDirectories: true)
-        return try await engine.convert(request, progress: progress)
+        let fm = FileManager.default
+        for url in request.inputs {
+            guard fm.isReadableFile(atPath: url.path) else {
+                throw ConversionError.failed("无法读取源文件「\(url.lastPathComponent)」，可能已被移动、删除或外置硬盘已断开。")
+            }
+        }
+        let destination = request.outputDirectory
+        try OutputPublisher.prepareOutputDirectory(destination)
+
+        // 引擎只写入独立暂存目录；成功后再不覆盖地发布，失败或取消时整体删除暂存目录。
+        let staging = try OutputPublisher.makeStaging(near: destination)
+        defer { try? fm.removeItem(at: staging) }
+        var staged = request
+        staged.outputDirectory = staging
+        let produced: [URL]
+        do {
+            produced = try await engine.convert(staged, progress: progress)
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw OutputPublisher.friendly(error, writingTo: destination)
+        }
+        try Task.checkCancellation()
+        let root = staging.standardizedFileURL.path + "/"
+        var published: [URL] = []
+        do {
+            for url in produced {
+                guard url.standardizedFileURL.path.hasPrefix(root) else { published.append(url); continue }
+                guard fm.fileExists(atPath: url.path) else { throw ConversionError.failed("转换没有生成输出文件。") }
+                published.append(try OutputPublisher.publish(url, to: destination))
+            }
+        } catch {
+            // 只回滚本次刚发布的结果
+            for url in published where !produced.contains(url) { try? fm.removeItem(at: url) }
+            throw error
+        }
+        return published
     }
 }

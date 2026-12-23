@@ -54,6 +54,8 @@ public struct ConversionRequest: Sendable {
     public var options: ConversionOptions
     /// 输出文件的基础名（不含扩展名），默认取第一个输入文件名
     public var outputBaseName: String?
+    /// 成功时附带给用户的说明
+    public var notes = ConversionNotes()
 
     public init(inputs: [URL], target: MediaFormat, outputDirectory: URL,
                 options: ConversionOptions = .init(), outputBaseName: String? = nil) {

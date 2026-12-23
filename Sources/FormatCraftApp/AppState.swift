@@ -241,6 +241,27 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 退出前取消所有任务并等待子进程与暂存目录清理完毕（最多等待 timeout 秒）
+    func cancelAllAndWait(timeout: Duration = .seconds(4)) async {
+        let runningTasks = tasks.values.map(\.task)
+        cancelAll()
+        ProcessRunner.terminateAll()
+        guard !runningTasks.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for task in runningTasks { await task.value }
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+            }
+            _ = await group.next()
+            group.cancelAll()
+        }
+        ProcessRunner.terminateAll()
+    }
+
+    var activeCount: Int { jobs.lazy.filter { $0.status.isActive }.count }
+
     func remove(_ id: Job.ID) {
         cancel(id)
         jobs.removeAll { $0.id == id }

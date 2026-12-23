@@ -27,6 +27,7 @@ public struct IWorkEngine: ConversionEngine {
         return Self.isInstalled(app)
     }
 
+    /// 只关闭本次打开的临时副本 `d`；不调用 quit，不影响用户其他文档。
     static let script = """
     on run argv
         set appName to item 1 of argv
@@ -36,19 +37,34 @@ public struct IWorkEngine: ConversionEngine {
             if appName is "Pages" then
                 tell application "Pages"
                     set d to open inFile
-                    export d to file outHFS as PDF
+                    try
+                        export d to file outHFS as PDF
+                    on error errMsg number errNum
+                        close d saving no
+                        error errMsg number errNum
+                    end try
                     close d saving no
                 end tell
             else if appName is "Numbers" then
                 tell application "Numbers"
                     set d to open inFile
-                    export d to file outHFS as PDF
+                    try
+                        export d to file outHFS as PDF
+                    on error errMsg number errNum
+                        close d saving no
+                        error errMsg number errNum
+                    end try
                     close d saving no
                 end tell
             else
                 tell application "Keynote"
                     set d to open inFile
-                    export d to file outHFS as PDF
+                    try
+                        export d to file outHFS as PDF
+                    on error errMsg number errNum
+                        close d saving no
+                        error errMsg number errNum
+                    end try
                     close d saving no
                 end tell
             end if
@@ -61,13 +77,23 @@ public struct IWorkEngine: ConversionEngine {
               let app = Self.appName(for: fmt) else { throw ConversionError.unsupported("iWork") }
         guard Self.isInstalled(app) else { throw ConversionError.engineUnavailable("未安装 \(app)") }
         let out = OutputLocator.uniqueURL(in: request.outputDirectory, baseName: request.baseName, ext: "pdf")
+        // 始终打开源文件的独立临时副本：脚本只关闭自己打开的这份副本，
+        // 不会碰到用户已经打开且未保存的同名文档，也不会退出应用。
+        let work = try OutputLocator.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: work) }
+        let copy = work.appendingPathComponent("格转临时副本-\(UUID().uuidString.prefix(8))")
+            .appendingPathExtension(input.pathExtension)
+        try FileManager.default.copyItem(at: input, to: copy)
         progress(0.2, "使用 \(app) 导出 PDF")
         let r = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/osascript"),
-                                            ["-e", Self.script, app, input.path, out.path])
+                                            ["-e", Self.script, app, copy.path, out.path])
         if r.status != 0 {
             try? FileManager.default.removeItem(at: out)
             if r.stderr.contains("-1743") || r.stderr.contains("Not authorized") || r.stderr.contains("不允许") {
                 throw ConversionError.automationDenied(app)
+            }
+            if r.stderr.contains("-1712") || r.stderr.lowercased().contains("timed out") {
+                throw ConversionError.failed("\(app) 响应超时。请确认 \(app) 没有弹出等待处理的对话框后重试。")
             }
             throw ConversionError.failed("\(app) 导出失败：\(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).suffix(600))")
         }

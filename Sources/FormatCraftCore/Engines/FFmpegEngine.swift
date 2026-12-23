@@ -177,8 +177,7 @@ public struct FFmpegEngine: ConversionEngine {
             progress(min(0.99, max(0, us / 1_000_000 / total)), stage)
         }
         guard result.status == 0 else {
-            let msg = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ConversionError.failed("转换失败：" + (msg.isEmpty ? "FFmpeg 退出码 \(result.status)" : String(msg.suffix(800))))
+            throw ConversionError.fromToolOutput(result.stderr, tool: "FFmpeg")
         }
     }
 

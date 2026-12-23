@@ -39,6 +39,9 @@ public enum ProcessRunner {
                 process.terminationHandler = nil
                 throw error
             }
+            ActiveProcesses.shared.insert(process)
+            defer { ActiveProcesses.shared.remove(process) }
+            if Task.isCancelled { ActiveProcesses.terminate(process) }
             // 关闭父进程持有的写端，确保子进程退出后读端必定收到 EOF
             try? outPipe.fileHandleForWriting.close()
             try? errPipe.fileHandleForWriting.close()
@@ -88,7 +91,34 @@ public enum ProcessRunner {
                           stdout: outText,
                           stderr: String(decoding: errData, as: UTF8.self))
         } onCancel: {
-            if process.isRunning { process.terminate() }
+            ActiveProcesses.terminate(process)
+        }
+    }
+
+    /// 终止所有由格转启动且仍在运行的子进程（退出应用时调用，避免遗留 FFmpeg）
+    public static func terminateAll() {
+        for p in ActiveProcesses.shared.snapshot() { ActiveProcesses.terminate(p) }
+    }
+
+    public static var runningCount: Int { ActiveProcesses.shared.snapshot().count }
+}
+
+final class ActiveProcesses: @unchecked Sendable {
+    static let shared = ActiveProcesses()
+    private let lock = NSLock()
+    private var items: [ObjectIdentifier: Process] = [:]
+
+    func insert(_ p: Process) { lock.lock(); items[ObjectIdentifier(p)] = p; lock.unlock() }
+    func remove(_ p: Process) { lock.lock(); items[ObjectIdentifier(p)] = nil; lock.unlock() }
+    func snapshot() -> [Process] { lock.lock(); defer { lock.unlock() }; return Array(items.values) }
+
+    /// 先发送 SIGTERM，3 秒后仍未退出则强制结束
+    static func terminate(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        let pid = process.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            if process.isRunning { kill(pid, SIGKILL) }
         }
     }
 }

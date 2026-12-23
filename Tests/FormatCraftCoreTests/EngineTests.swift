@@ -577,4 +577,66 @@ extension EngineTests {
             XCTAssertEqual(Double(estimate.bytes) / Double(actual), 1, accuracy: 0.25)
         }
     }
+
+    // MARK: Phase 3.1 安全与稳定性
+
+    func testAtomicPublishAndConcurrentConflicts() async throws {
+        let outDir = dir.appendingPathComponent("publish-out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let existing = outDir.appendingPathComponent("photo (1).jpg")
+        try Data("keep".utf8).write(to: existing)
+
+        let published: [URL] = try await withThrowingTaskGroup(of: URL.self) { group in
+            for idx in 0..<6 {
+                group.addTask {
+                    let stage = try OutputPublisher.makeStaging(near: outDir)
+                    defer { try? FileManager.default.removeItem(at: stage) }
+                    let file = stage.appendingPathComponent("photo (1).jpg")
+                    try Data("item-\(idx)".utf8).write(to: file)
+                    return try OutputPublisher.publish(file, to: outDir)
+                }
+            }
+            var urls: [URL] = []
+            for try await url in group { urls.append(url) }
+            return urls
+        }
+        XCTAssertEqual(Set(published.map(\.lastPathComponent)).count, 6)
+        XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "keep")
+        XCTAssertFalse(published.contains(existing))
+    }
+
+    func testCorruptAndMissingInputsLeaveCleanOutput() async throws {
+        let outDir = dir.appendingPathComponent("clean-out", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let corrupt = dir.appendingPathComponent("broken.mp4")
+        try Data("not-a-valid-video".utf8).write(to: corrupt)
+
+        do {
+            _ = try await registry.convert(ConversionRequest(inputs: [corrupt], target: .mp3, outputDirectory: outDir)) { _, _ in }
+            XCTFail("损坏文件应该失败")
+        } catch {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outDir.path), [])
+        }
+
+        let missing = dir.appendingPathComponent("gone.png")
+        do {
+            _ = try await registry.convert(ConversionRequest(inputs: [missing], target: .jpg, outputDirectory: outDir)) { _, _ in }
+            XCTFail("缺失文件应该失败")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("无法读取源文件"))
+        }
+
+        let disconnected = URL(fileURLWithPath: "/Volumes/NonExistentDrive-FormatCraft/sub")
+        do {
+            try OutputPublisher.prepareOutputDirectory(disconnected)
+            XCTFail("不可用外置路径应失败")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("不可用"))
+        }
+    }
+
+    func testIWorkScriptOnlyClosesOpenedDocument() {
+        XCTAssertTrue(IWorkEngine.script.contains("close d saving no"))
+        XCTAssertFalse(IWorkEngine.script.lowercased().contains("quit"))
+    }
 }
