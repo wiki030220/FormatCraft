@@ -19,7 +19,7 @@ struct OutputSizeBar: View {
 
     private var key: Key {
         Key(id: job.id, target: job.target, options: job.options,
-            active: job.status.isActive || job.status.isFinished, loaded: !loading)
+            active: job.status.isActive || job.status.isFinished || state.isBusy, loaded: !loading)
     }
 
     private var estimate: SizeSource.Estimate? {

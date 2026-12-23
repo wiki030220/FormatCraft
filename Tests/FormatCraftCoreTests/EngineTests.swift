@@ -688,4 +688,46 @@ extension EngineTests {
         XCTAssertEqual(loaded.count, 3)
         XCTAssertEqual(loaded[0].changePercent ?? 0, -60, accuracy: 0.1)
     }
+
+    // MARK: Phase 3.3 指定目标体积压缩
+
+    func testTargetSizeVideoMP4() async throws {
+        let input = dir.appendingPathComponent("target-src.mp4")
+        try await ff(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=4",
+                      "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-shortest",
+                      "-preset", "ultrafast", input.path])
+        var o = ConversionOptions()
+        o.compressionMode = .targetSize
+        o.targetFileSizeMB = 0.25 // ~256 KB
+        let out = try await convert([input], .mp4, o).first!
+        let actual = OutputPublisher.totalBytes(out)
+        XCTAssertGreaterThan(actual, 20_000)
+        XCTAssertLessThanOrEqual(actual, o.targetSizeBytes!)
+
+        // 不可能达到的极小目标必须报错，不能标为成功
+        o.targetFileSizeMB = 0.01
+        do {
+            _ = try await convert([input], .mp4, o)
+            XCTFail("极小目标体积应该失败")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("目标体积过小"))
+        }
+    }
+
+    func testTargetSizeImageJPGAndWebP() async throws {
+        // 生成细节丰富的噪声图以便触发真实压缩与缩放
+        let input = dir.appendingPathComponent("noisy.png")
+        try await ff(["-f", "lavfi", "-i", "testsrc2=size=1200x900", "-frames:v", "1", input.path])
+        var o = ConversionOptions()
+        o.compressionMode = .targetSize
+        o.targetFileSizeMB = 0.05 // ~51 KB
+        let outDir = dir.appendingPathComponent("img-target", isDirectory: true)
+        let reqJPG = ConversionRequest(inputs: [input], target: .jpg, outputDirectory: outDir, options: o)
+        let jpg = try await registry.convert(reqJPG) { _, _ in }.first!
+        XCTAssertLessThanOrEqual(OutputPublisher.totalBytes(jpg), o.targetSizeBytes!)
+
+        let reqWebP = ConversionRequest(inputs: [input], target: .webp, outputDirectory: outDir, options: o)
+        let webp = try await registry.convert(reqWebP) { _, _ in }.first!
+        XCTAssertLessThanOrEqual(OutputPublisher.totalBytes(webp), o.targetSizeBytes!)
+    }
 }

@@ -1,5 +1,11 @@
 import Foundation
 
+public enum CompressionMode: String, CaseIterable, Sendable, Identifiable, Codable {
+    case quality, targetSize
+    public var id: String { rawValue }
+    public var displayName: String { self == .quality ? "按画质转换" : "按目标体积压缩" }
+}
+
 public enum VideoQuality: String, CaseIterable, Sendable, Identifiable {
     case high, balanced, small
     public var id: String { rawValue }
@@ -15,6 +21,13 @@ public struct ConversionOptions: Sendable, Equatable {
     public var svgLongestSide: Int? = nil
     public var maxDimension: Int? = nil
     public var preserveMetadata = true
+    // 智能目标体积压缩（支持 MP4、JPG、WebP、HEIC、AVIF）
+    public var compressionMode: CompressionMode = .quality
+    public var targetFileSizeMB: Double = 10
+    public var targetSizeBytes: Int64? {
+        guard compressionMode == .targetSize, targetFileSizeMB.isFinite, targetFileSizeMB > 0 else { return nil }
+        return max(4096, Int64((targetFileSizeMB * 1024 * 1024).rounded()))
+    }
     // 视频
     public var videoQuality: VideoQuality = .balanced
     /// 短边上限，nil 表示保持原始分辨率

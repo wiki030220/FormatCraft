@@ -35,6 +35,8 @@ public extension ConversionOptions {
         if target == .mp4 {
             next.videoQuality = template.videoQuality
             next.maxVideoShortSide = template.maxVideoShortSide
+            next.compressionMode = template.compressionMode
+            next.targetFileSizeMB = template.targetFileSizeMB
         } else if sourceCategory == .video && target.category == .image {
             next.gifResolution = template.gifResolution
             next.gifFPS = template.gifFPS
@@ -54,6 +56,10 @@ public extension ConversionOptions {
             next.maxDimension = template.maxDimension
             next.preserveMetadata = template.preserveMetadata
             next.svgLongestSide = template.svgLongestSide
+            if [.jpg, .webp, .heic, .avif].contains(target) {
+                next.compressionMode = template.compressionMode
+                next.targetFileSizeMB = template.targetFileSizeMB
+            }
         }
         return next
     }

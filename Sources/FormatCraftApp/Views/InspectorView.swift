@@ -4,6 +4,7 @@ import FormatCraftCore
 struct InspectorView: View {
     @EnvironmentObject var state: AppState
     @Binding var job: Job
+    @State private var showImageCompare = false
 
     private var o: Binding<ConversionOptions> { $job.options }
     private var t: MediaFormat { job.target }
@@ -82,6 +83,9 @@ struct InspectorView: View {
             OutputSizeBar(job: job)
         }
         .background(.background.secondary)
+        .sheet(isPresented: $showImageCompare) {
+            ImageCompareSheet(job: job).environmentObject(state)
+        }
     }
 
     var header: some View {
@@ -196,8 +200,17 @@ struct InspectorView: View {
 
     var videoSettings: some View {
         Section2("MP4（H.264 + AAC）") {
-            Picker("画质", selection: o.videoQuality) {
-                ForEach(VideoQuality.allCases) { Text($0.displayName).tag($0) }
+            Picker("压缩模式", selection: o.compressionMode) {
+                ForEach(CompressionMode.allCases) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if job.options.compressionMode == .targetSize {
+                targetSizePicker(presets: [5, 10, 20, 50, 100])
+                Note("使用两遍编码尽量将文件控制在目标体积以内，同时保留音轨。")
+            } else {
+                Picker("画质", selection: o.videoQuality) {
+                    ForEach(VideoQuality.allCases) { Text($0.displayName).tag($0) }
+                }
             }
             Picker("分辨率", selection: o.maxVideoShortSide) {
                 Text("保持原始").tag(Int?.none)
@@ -206,6 +219,27 @@ struct InspectorView: View {
                 Text("最高 480p").tag(Int?.some(480))
             }
             Note("输出兼容 QuickTime、微信、网页和剪辑软件，已开启快速启动（faststart）。")
+        }
+    }
+
+    @ViewBuilder func targetSizePicker(presets: [Double]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("目标大小")
+                TextField("MB", value: o.targetFileSizeMB, format: .number.precision(.fractionLength(0...2)))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 72)
+                Text("MB").foregroundStyle(.secondary)
+            }
+            HStack(spacing: 5) {
+                ForEach(presets, id: \.self) { mb in
+                    Button(mb < 1 ? "\(Int(mb * 1000))K" : "\(Int(mb))M") {
+                        job.options.targetFileSizeMB = mb
+                    }
+                    .controlSize(.mini)
+                    .buttonStyle(.bordered)
+                }
+            }
         }
     }
 
@@ -238,7 +272,16 @@ struct InspectorView: View {
     var imageSettings: some View {
         Section2("图片输出") {
             if [.jpg, .heic, .webp, .avif].contains(t) {
-                qualitySlider
+                Picker("压缩模式", selection: o.compressionMode) {
+                    ForEach(CompressionMode.allCases) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if job.options.compressionMode == .targetSize {
+                    targetSizePicker(presets: [0.5, 1, 2, 5, 10])
+                    Note("优先保持原分辨率并二分查找画质；必要时自动缩放分辨率并在结果中提示。")
+                } else {
+                    qualitySlider
+                }
             }
             Picker("尺寸", selection: o.maxDimension) {
                 Text("原始尺寸").tag(Int?.none)
@@ -247,6 +290,14 @@ struct InspectorView: View {
                 Text("最长边 1280").tag(Int?.some(1280))
             }
             Toggle("保留拍摄信息（EXIF / GPS）", isOn: o.preserveMetadata)
+            if !job.isMerge {
+                Button {
+                    showImageCompare = true
+                } label: {
+                    Label("对比转换效果", systemImage: "rectangle.split.2x1")
+                }
+                .controlSize(.small)
+            }
             Note(t == .jpg ? "透明区域会填充为白色。照片方向会自动校正。" : "照片方向会自动校正，颜色统一转换为 sRGB。")
         }
     }

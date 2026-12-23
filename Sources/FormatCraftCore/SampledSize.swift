@@ -4,8 +4,14 @@ extension SizeSource {
     /// 只使用本地媒体引擎，所有样本写入独立临时目录，不触碰用户的保存位置。
     public func sampledEstimate(inputs: [URL], source: MediaFormat, target: MediaFormat,
                                 options: ConversionOptions, registry: EngineRegistry) async throws -> Estimate? {
+        if let targetBytes = options.targetSizeBytes,
+           (target == .mp4 || [.jpg, .webp, .heic, .avif].contains(target)) {
+            return Estimate(lower: targetBytes, upper: targetBytes, detail: "目标体积上限")
+        }
         guard let input = inputs.first, let base = estimate(source: source, target: target, options: options),
               base.lower != base.upper else { return nil }
+        let cacheKey = SampleEstimateCache.key(inputs: inputs, target: target, options: options)
+        if let cached = SampleEstimateCache.shared.get(cacheKey) { return cached }
         try Task.checkCancellation()
         let folder = try OutputLocator.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -52,7 +58,9 @@ extension SizeSource {
         try Task.checkCancellation()
         guard bytes.isFinite, bytes >= 1, bytes < Double(Int64.max) else { return nil }
         let value = Int64(bytes.rounded())
-        return Estimate(lower: value, upper: value, detail: method + " · " + base.detail)
+        let result = Estimate(lower: value, upper: value, detail: method + " · " + base.detail)
+        SampleEstimateCache.shared.set(cacheKey, value: result)
+        return result
     }
 
     private func videoSample(_ input: URL, _ target: MediaFormat, _ options: ConversionOptions,
@@ -61,10 +69,11 @@ extension SizeSource {
         let selected = mp4 ? (options.trimMP4 ? options.mp4Clip : ClipSelection(start: 0, end: duration)) : options.imageClip
         let length = selected.upperBound(duration: duration) - selected.start
         guard length > 0 else { throw ConversionError.failed("片段为空") }
-        // 按时长分段，控制高分辨率视频及逐帧编码的工作量。
-        let count = length > 12 ? 3 : (length > 5 ? 2 : 1)
+        // 按时长与分辨率分段，4K 以上视频收紧单段时长，避免长时间阻塞。
+        let is4K = width * height > 3_000_000
+        let count = is4K ? (length > 15 ? 2 : 1) : (length > 12 ? 3 : (length > 5 ? 2 : 1))
         let rate = mp4 ? fps : Double(options.gifFPS)
-        let budget = mp4 ? min(2.0, 60 / max(1, fps)) : min(1.0, 12 / max(1, rate))
+        let budget = mp4 ? min(is4K ? 1.0 : 2.0, 60 / max(1, fps)) : min(1.0, 12 / max(1, rate))
         let seconds = min(length / Double(count), budget)
         var total = 0.0
         for i in 0..<count {
@@ -97,5 +106,31 @@ extension SizeSource {
             return try files.reduce(0.0) { try $0 + Double($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
         }
         return Double(values.fileSize ?? 0)
+    }
+}
+
+/// 线程安全的抽样结果缓存，避免来回切换任务或参数时重复试编码。
+final class SampleEstimateCache: @unchecked Sendable {
+    static let shared = SampleEstimateCache()
+    private let lock = NSLock()
+    private var storage: [String: SizeSource.Estimate] = [:]
+
+    static func key(inputs: [URL], target: MediaFormat, options: ConversionOptions) -> String {
+        let files = inputs.map { url -> String in
+            let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return "\(url.path)#\(v?.fileSize ?? 0)#\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        }.joined(separator: "|")
+        return "\(files)=>\(target.rawValue):\(options)"
+    }
+
+    func get(_ k: String) -> SizeSource.Estimate? {
+        lock.lock(); defer { lock.unlock() }
+        return storage[k]
+    }
+
+    func set(_ k: String, value: SizeSource.Estimate) {
+        lock.lock(); defer { lock.unlock() }
+        if storage.count >= 64 { storage.removeAll(keepingCapacity: true) }
+        storage[k] = value
     }
 }
