@@ -15,7 +15,7 @@ public struct FFmpegEngine: ConversionEngine {
         return FileManager.default.isExecutableFile(atPath: executable.path)
     }
 
-    /// 查找顺序：App 包内 Resources/bin/ffmpeg → 环境变量 FORMATCRAFT_FFMPEG → 开发目录 Vendor/bin/ffmpeg
+    /// 查找顺序：App 包内 Resources/bin/ffmpeg → 环境变量 FORMATCRAFT_FFMPEG → 开发目录 Vendor/bin/ffmpeg → Homebrew / 系统 PATH
     public static func locate() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
@@ -25,6 +25,13 @@ public struct FFmpegEngine: ConversionEngine {
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         candidates.append(packageRoot.appendingPathComponent("Vendor/bin/ffmpeg"))
+        candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"))
+        candidates.append(URL(fileURLWithPath: "/usr/local/bin/ffmpeg"))
+        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in pathEnv.split(separator: ":") {
+                candidates.append(URL(fileURLWithPath: String(dir)).appendingPathComponent("ffmpeg"))
+            }
+        }
         return candidates.first { fm.isExecutableFile(atPath: $0.path) }
     }
 

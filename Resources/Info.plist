@@ -4,7 +4,7 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>CFBundleExecutable</key><string>FormatCraft</string>
-    <key>CFBundleIdentifier</key><string>local.ld.formatcraft</string>
+    <key>CFBundleIdentifier</key><string>io.github.wiki030220.formatcraft</string>
     <key>CFBundleName</key><string>格转</string>
     <key>CFBundleDisplayName</key><string>格转</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>

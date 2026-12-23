@@ -5,8 +5,12 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD
 APP="$ROOT/build/格转.app"
 FFMPEG="$ROOT/Vendor/bin/ffmpeg"
-
-[[ -x "$FFMPEG" ]] || { echo "缺少 $FFMPEG"; exit 1; }
+if [[ ! -x "$FFMPEG" ]]; then
+  for cand in "${FORMATCRAFT_FFMPEG:-}" /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg "$(command -v ffmpeg 2>/dev/null || true)"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then FFMPEG="$cand"; break; fi
+  done
+fi
+[[ -x "$FFMPEG" ]] || { echo "找不到 ffmpeg：请先安装（brew install ffmpeg）或放置静态二进制到 Vendor/bin/ffmpeg"; exit 1; }
 
 echo "▸ 编译 release"
 swift build -c release --product FormatCraftApp
@@ -30,8 +34,8 @@ cp "$BIN" "$APP/Contents/MacOS/FormatCraft"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ICON_WORK/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$FFMPEG" "$APP/Contents/Resources/bin/ffmpeg"
-cp "$ROOT/Vendor/bin/FFMPEG-LICENSE" "$APP/Contents/Resources/bin/"
-cp "$ROOT/Vendor/bin/FFmpeg说明.txt" "$APP/Contents/Resources/bin/"
+[[ -f "$ROOT/Vendor/bin/FFMPEG-LICENSE" ]] && cp "$ROOT/Vendor/bin/FFMPEG-LICENSE" "$APP/Contents/Resources/bin/"
+[[ -f "$ROOT/Vendor/bin/FFmpeg说明.txt" ]] && cp "$ROOT/Vendor/bin/FFmpeg说明.txt" "$APP/Contents/Resources/bin/"
 chmod +x "$APP/Contents/Resources/bin/ffmpeg"
 xattr -cr "$APP"
 
