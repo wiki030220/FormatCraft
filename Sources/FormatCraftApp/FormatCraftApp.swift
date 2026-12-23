@@ -17,6 +17,12 @@ struct FormatCraftApp: App {
         }
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("关于格转") { state.showAbout = true }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") { state.showEngines = true }.keyboardShortcut(",", modifiers: .command)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("添加文件…") { state.openPanel() }.keyboardShortcut("o")
             }

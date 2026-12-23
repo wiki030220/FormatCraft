@@ -54,6 +54,7 @@ struct ContentView: View {
         .navigationSubtitle(state.jobs.isEmpty ? "本地格式转换" : "\(state.jobs.count) 个任务")
         .sheet(isPresented: $state.showEngines) { EngineSettingsView().environmentObject(state) }
         .sheet(isPresented: $state.showHistory) { HistoryView().environmentObject(state) }
+        .sheet(isPresented: $state.showAbout) { AboutSheetView().environmentObject(state) }
         .alert("提示", isPresented: Binding(get: { state.notice != nil }, set: { if !$0 { state.notice = nil } })) {
             Button("好") { state.notice = nil }
         } message: { Text(state.notice ?? "") }

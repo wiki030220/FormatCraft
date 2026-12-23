@@ -47,6 +47,9 @@ swift build
 
 # 编译并打包可双击运行的 build/格转.app（含内置 ffmpeg 与签名校验）
 ./scripts/build-app.sh
+
+# 编译并生成分享用 DMG（输出至 ~/Downloads/格转-<version>-AppleSilicon.dmg）
+./scripts/build-dmg.sh
 ```
 
 > 注意：`Vendor/bin/ffmpeg`（49 MB ARM64 静态二进制）已在 `.gitignore` 中忽略，请勿删除或提交大二进制到 Git。

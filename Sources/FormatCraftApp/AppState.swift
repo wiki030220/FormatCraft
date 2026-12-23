@@ -1,6 +1,6 @@
 import SwiftUI
 import AppKit
-import UserNotifications
+@preconcurrency import UserNotifications
 import FormatCraftCore
 
 struct RunProgress: Equatable, Sendable {
@@ -556,7 +556,8 @@ final class AppState: ObservableObject {
                         succeeded: false, errorMessage: message)
                 }
             }
-            await MainActor.run { AppState.shared.finish(id, status, record: record) }
+            let finalRecord = record
+            await MainActor.run { AppState.shared.finish(id, status, record: finalRecord) }
         }
         tasks[id] = (token, destination, task)
     }

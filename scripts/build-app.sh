@@ -31,6 +31,7 @@ cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ICON_WORK/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$FFMPEG" "$APP/Contents/Resources/bin/ffmpeg"
 cp "$ROOT/Vendor/bin/FFMPEG-LICENSE" "$APP/Contents/Resources/bin/"
+cp "$ROOT/Vendor/bin/FFmpeg说明.txt" "$APP/Contents/Resources/bin/"
 chmod +x "$APP/Contents/Resources/bin/ffmpeg"
 xattr -cr "$APP"
 
