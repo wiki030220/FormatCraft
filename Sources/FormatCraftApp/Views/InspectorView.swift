@@ -211,6 +211,9 @@ struct InspectorView: View {
                 Picker("画质", selection: o.videoQuality) {
                     ForEach(VideoQuality.allCases) { Text($0.displayName).tag($0) }
                 }
+                Picker("编码器", selection: o.videoEncoderMode) {
+                    ForEach(VideoEncoderMode.allCases) { Text($0.displayName).tag($0) }
+                }
             }
             Picker("分辨率", selection: o.maxVideoShortSide) {
                 Text("保持原始").tag(Int?.none)

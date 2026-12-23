@@ -34,6 +34,7 @@ public extension ConversionOptions {
         var next = self
         if target == .mp4 {
             next.videoQuality = template.videoQuality
+            next.videoEncoderMode = template.videoEncoderMode
             next.maxVideoShortSide = template.maxVideoShortSide
             next.compressionMode = template.compressionMode
             next.targetFileSizeMB = template.targetFileSizeMB

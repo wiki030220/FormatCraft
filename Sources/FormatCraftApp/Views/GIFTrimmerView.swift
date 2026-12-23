@@ -80,13 +80,16 @@ final class TrimPlayer: ObservableObject {
 }
 
 struct GIFTrimmerView: View {
+    let url: URL
     @Binding var clip: ClipSelection
     let limit: Double
     @StateObject private var tp: TrimPlayer
     @State private var zoom: ClosedRange<Double>?
+    @State private var showExpanded = false
     @Environment(\.isEnabled) private var enabled
 
     init(url: URL, clip: Binding<ClipSelection>, limit: Double = ConversionOptions.maxGIFLength) {
+        self.url = url
         _clip = clip
         self.limit = limit
         _tp = StateObject(wrappedValue: TrimPlayer(url: url))
@@ -101,6 +104,17 @@ struct GIFTrimmerView: View {
                 Text("选择视频片段").font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(String(format: "已选 %.2f 秒", length)).monospacedDigit().foregroundStyle(.secondary)
+                if tp.playable {
+                    Button {
+                        tp.stop()
+                        showExpanded = true
+                    } label: {
+                        Label("展开剪辑", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("打开大尺寸剪辑窗口")
+                }
                 Button { zoom = nil; clip = ClipSelection(); tp.stop(); tp.seek(0) } label: {
                     Image(systemName: "arrow.counterclockwise")
                 }
@@ -177,6 +191,13 @@ struct GIFTrimmerView: View {
         .task { await tp.load(start: clip.start) }
         .onChange(of: enabled) { _, active in if !active { tp.stop() } }
         .onDisappear { tp.stop() }
+        .sheet(isPresented: $showExpanded) {
+            ExpandedTrimmerSheet(url: url, clip: clip, limit: limit) { updated in
+                clip = updated
+                zoom = nil
+                if tp.playable { tp.seek(updated.start) }
+            }
+        }
     }
 
     private func clock(_ seconds: Double) -> String {

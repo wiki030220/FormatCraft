@@ -55,10 +55,12 @@ struct JobRow: View {
             Text(detailText).font(.caption).foregroundStyle(.secondary)
         case .queued:
             Text("排队中…").font(.caption).foregroundStyle(.secondary)
-        case .running(let f, let stage):
+        case .running(let progress):
             HStack(spacing: 8) {
-                ProgressView(value: f).frame(maxWidth: 220)
-                Text("\(stage) \(Int(f * 100))%").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                ProgressView(value: progress.fraction).frame(maxWidth: 160)
+                Text(progressLabel(progress))
+                    .font(.caption).foregroundStyle(isSelected ? Color.white.opacity(0.9) : .secondary)
+                    .monospacedDigit().lineLimit(1)
             }
         case .done(let result):
             HStack(spacing: 6) {
@@ -109,6 +111,23 @@ struct JobRow: View {
         let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
         let folder = job.inputs[0].deletingLastPathComponent().lastPathComponent
         return "\(size) · \(folder)"
+    }
+
+    func progressLabel(_ p: RunProgress) -> String {
+        var parts = ["\(p.stage) \(Int(p.fraction * 100))%"]
+        if p.elapsedSeconds >= 1 {
+            parts.append("已用 \(formatDuration(p.elapsedSeconds))")
+        }
+        if let eta = p.etaSeconds {
+            parts.append("剩余约 \(formatDuration(eta))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func formatDuration(_ s: Double) -> String {
+        let total = Int(s.rounded())
+        if total < 60 { return "\(total)秒" }
+        return "\(total / 60)分\(total % 60)秒"
     }
 
     func doneText(_ result: ConversionResult) -> String {

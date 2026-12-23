@@ -6,6 +6,18 @@ public enum CompressionMode: String, CaseIterable, Sendable, Identifiable, Codab
     public var displayName: String { self == .quality ? "按画质转换" : "按目标体积压缩" }
 }
 
+public enum VideoEncoderMode: String, CaseIterable, Sendable, Identifiable, Codable {
+    case auto, hardware, software
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .auto: return "自动选择"
+        case .hardware: return "硬件加速（VideoToolbox）"
+        case .software: return "软件编码（x264）"
+        }
+    }
+}
+
 public enum VideoQuality: String, CaseIterable, Sendable, Identifiable {
     case high, balanced, small
     public var id: String { rawValue }
@@ -30,6 +42,7 @@ public struct ConversionOptions: Sendable, Equatable {
     }
     // 视频
     public var videoQuality: VideoQuality = .balanced
+    public var videoEncoderMode: VideoEncoderMode = .auto
     /// 短边上限，nil 表示保持原始分辨率
     public var maxVideoShortSide: Int? = nil
     // MP4 默认导出全片，独立保留动图和视频的选择。

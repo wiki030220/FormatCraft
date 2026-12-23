@@ -1,11 +1,28 @@
 import SwiftUI
 import AppKit
+import UserNotifications
 import FormatCraftCore
+
+struct RunProgress: Equatable, Sendable {
+    var fraction: Double
+    var stage: String
+    var startedAt: Date
+
+    var elapsedSeconds: Double { max(0, Date().timeIntervalSince(startedAt)) }
+
+    /// 仅在进度 >= 5% 且已耗时 >= 1.5s 时计算剩余时间，避免早期跳动虚假数字
+    var etaSeconds: Double? {
+        let elapsed = elapsedSeconds
+        guard fraction >= 0.05, fraction < 0.995, elapsed >= 1.5 else { return nil }
+        let remaining = elapsed * (1.0 - fraction) / fraction
+        return remaining.isFinite && remaining >= 1 ? remaining : nil
+    }
+}
 
 struct Job: Identifiable, Equatable {
     enum Status: Equatable {
         case ready, queued(URL)
-        case running(Double, String)
+        case running(RunProgress)
         case done(ConversionResult)
         case failed(String)
         case cancelled
@@ -70,10 +87,17 @@ final class AppState: ObservableObject {
     @Published var recordHistory: Bool {
         didSet { UserDefaults.standard.set(recordHistory, forKey: "recordHistory") }
     }
+    @Published var notifyOnComplete: Bool {
+        didSet { UserDefaults.standard.set(notifyOnComplete, forKey: "notifyOnComplete") }
+    }
+    @Published var defaultVideoEncoder: VideoEncoderMode {
+        didSet { UserDefaults.standard.set(defaultVideoEncoder.rawValue, forKey: "defaultVideoEncoder") }
+    }
     @Published var history: [HistoryRecord] = []
     @Published var notice: String?
     @Published var showEngines = false
     @Published var showHistory = false
+    @Published var showAbout = false
 
     private(set) var registry: EngineRegistry
     private var parameterMemory = ParameterMemory()
@@ -94,6 +118,8 @@ final class AppState: ObservableObject {
         outputMode = mode == .custom && directory == nil ? .ask : mode
         rememberParameters = d.object(forKey: "rememberParameters") as? Bool ?? true
         recordHistory = d.object(forKey: "recordHistory") as? Bool ?? true
+        notifyOnComplete = d.object(forKey: "notifyOnComplete") as? Bool ?? true
+        defaultVideoEncoder = VideoEncoderMode(rawValue: d.string(forKey: "defaultVideoEncoder") ?? "") ?? .auto
         if let data = d.data(forKey: "parameterMemory"),
            let mem = try? JSONDecoder().decode(ParameterMemory.self, from: data) {
             parameterMemory = mem
@@ -225,6 +251,8 @@ final class AppState: ObservableObject {
             var job = Job(inputs: [url], source: fmt, targets: targets, target: target)
             if rememberParameters {
                 job.options = parameterMemory.options(for: fmt, target: target)
+            } else {
+                job.options.videoEncoderMode = defaultVideoEncoder
             }
             jobs.append(job)
             added += 1
@@ -352,6 +380,20 @@ final class AppState: ObservableObject {
     var hasPending: Bool { pendingCount > 0 }
     var isBusy: Bool { jobs.contains { $0.status.isActive } }
     var activeCount: Int { jobs.lazy.filter { $0.status.isActive }.count }
+    var doneCount: Int { jobs.lazy.filter { $0.status.isFinished }.count }
+    var failedCount: Int { jobs.lazy.filter { if case .failed = $0.status { return true }; return false }.count }
+
+    var overallProgress: Double {
+        guard !jobs.isEmpty else { return 0 }
+        let sum = jobs.reduce(0.0) { acc, job in
+            switch job.status {
+            case .done: return acc + 1
+            case .running(let p): return acc + p.fraction
+            default: return acc
+            }
+        }
+        return sum / Double(jobs.count)
+    }
 
     func index(_ id: Job.ID) -> Int? { jobs.firstIndex { $0.id == id } }
 
@@ -469,11 +511,11 @@ final class AppState: ObservableObject {
     private func run(_ job: Job, request: ConversionRequest, destination: String) {
         let id = job.id
         guard let i = index(id) else { return }
-        jobs[i].status = .running(0, "准备中")
+        let startedAt = Date()
+        jobs[i].status = .running(RunProgress(fraction: 0, stage: "准备中", startedAt: startedAt))
         let registry = self.registry
         let token = UUID()
         let inputBytes = job.inputs.reduce(Int64(0)) { $0 + OutputPublisher.totalBytes($1) }
-        let startedAt = Date()
         let sourceName = job.title
         let sourcePaths = job.inputs.map(\.path)
         let sourceFormat = job.source
@@ -520,8 +562,8 @@ final class AppState: ObservableObject {
     }
 
     private func updateProgress(_ id: Job.ID, _ token: UUID, _ f: Double, _ stage: String) {
-        guard tasks[id]?.token == token, let i = index(id), case .running = jobs[i].status else { return }
-        jobs[i].status = .running(f, stage)
+        guard tasks[id]?.token == token, let i = index(id), case .running(let prev) = jobs[i].status else { return }
+        jobs[i].status = .running(RunProgress(fraction: f, stage: stage, startedAt: prev.startedAt))
     }
 
     private func finish(_ id: Job.ID, _ status: Job.Status, record: HistoryRecord?) {
@@ -529,7 +571,24 @@ final class AppState: ObservableObject {
         if let i = index(id), case .running = jobs[i].status { jobs[i].status = status }
         if let record { appendHistory(record) }
         pump()
-        if !isBusy, jobs.contains(where: { $0.status.isFinished }) { NSApp.requestUserAttention(.informationalRequest) }
+        if !isBusy, (doneCount > 0 || failedCount > 0) {
+            NSApp.requestUserAttention(.informationalRequest)
+            sendCompletionNotification()
+        }
+    }
+
+    private func sendCompletionNotification() {
+        guard notifyOnComplete, Bundle.main.bundleIdentifier != nil else { return }
+        let done = doneCount, failed = failedCount
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "格转 · 转换完成"
+            content.body = failed > 0 ? "已完成 \(done) 个任务，\(failed) 个失败。" : "全部 \(done) 个任务已转换完成。"
+            let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            center.add(req)
+        }
     }
 
     func reveal(_ urls: [URL]) { NSWorkspace.shared.activateFileViewerSelecting(urls) }

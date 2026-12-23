@@ -152,6 +152,16 @@ struct BottomBar: View {
         HStack(spacing: 12) {
             Image(systemName: "folder").foregroundStyle(.secondary)
             SaveLocationPicker().labelsHidden()
+            if state.isBusy {
+                HStack(spacing: 8) {
+                    ProgressView(value: state.overallProgress).frame(width: 90)
+                    Text("已完成 \(state.doneCount)/\(state.jobs.count)" + (state.failedCount > 0 ? " · 失败 \(state.failedCount)" : ""))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            } else if state.doneCount > 0 || state.failedCount > 0 {
+                Text("已完成 \(state.doneCount)" + (state.failedCount > 0 ? " · 失败 \(state.failedCount)" : ""))
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
             Spacer()
             if state.jobs.contains(where: { $0.status.isFinished }) {
                 Button("清除已完成") { state.clearFinished() }

@@ -730,4 +730,22 @@ extension EngineTests {
         let webp = try await registry.convert(reqWebP) { _, _ in }.first!
         XCTAssertLessThanOrEqual(OutputPublisher.totalBytes(webp), o.targetSizeBytes!)
     }
+
+    // MARK: Phase 3.4 硬件编码检测与回退
+
+    func testVideoEncoderModesAndVersionSummary() async throws {
+        let vt = FFmpegEngine.supportsVideoToolbox(registry.ffmpeg.executable)
+        XCTAssertTrue(vt, "内置 FFmpeg 7.1 应支持 h264_videotoolbox")
+        let ver = FFmpegEngine.versionSummary(registry.ffmpeg.executable)
+        XCTAssertTrue(ver.contains("ffmpeg version"))
+
+        let src = try await makeVideo("enc-src.mkv")
+        for mode in [VideoEncoderMode.hardware, .software] {
+            var o = ConversionOptions()
+            o.videoEncoderMode = mode
+            let out = try await convert([src], .mp4, o).first!
+            XCTAssertEqual(Array(try header(out)[4..<8]), Array("ftyp".utf8))
+            XCTAssertGreaterThan(OutputPublisher.totalBytes(out), 10_000)
+        }
+    }
 }

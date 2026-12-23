@@ -81,19 +81,16 @@ public struct FFmpegEngine: ConversionEngine {
                     outputDuration = length
                 }
                 if let targetBytes = o.targetSizeBytes {
+                    // 目标体积模式优先保证体积精度，始终使用 x264 两遍编码
                     try await makeTargetSizeMP4(
                         ff, input: input, output: out, isGIF: isGIF, filter: filter,
                         clipArgs: clipArgs, duration: outputDuration, targetBytes: targetBytes,
                         notes: request.notes, progress: progress)
                 } else {
-                    var args = clipArgs + ["-i", input.path, "-map", "0:v:0"]
-                    if !isGIF { args += ["-map", "0:a:0?"] }
-                    args += ["-vf", filter,
-                             "-c:v", "libx264", "-preset", "medium", "-crf", String(o.videoQuality.crf),
-                             "-pix_fmt", "yuv420p",
-                             "-c:a", "aac", "-b:a", "192k",
-                             "-map_metadata", "0", "-movflags", "+faststart"]
-                    try await runFFmpeg(ff, args + [out.path], total: outputDuration, stage: "转换为 MP4", progress: progress)
+                    try await makeQualityMP4(
+                        ff, input: input, output: out, isGIF: isGIF, filter: filter,
+                        clipArgs: clipArgs, duration: outputDuration, options: o,
+                        notes: request.notes, progress: progress)
                 }
             case .mp3, .m4a, .wav, .flac:
                 var args = ["-i", input.path, "-vn", "-map", "0:a:0", "-map_metadata", "0"]
@@ -186,6 +183,52 @@ public struct FFmpegEngine: ConversionEngine {
         guard result.status == 0 else {
             throw ConversionError.fromToolOutput(result.stderr, tool: "FFmpeg")
         }
+    }
+
+    /// 检测当前内置 FFmpeg 是否编译并支持 VideoToolbox H.264 硬件编码
+    public static func supportsVideoToolbox(_ ff: URL?) -> Bool {
+        guard let ff else { return false }
+        return VideoToolboxCapability.shared.check(ff)
+    }
+
+    func makeQualityMP4(_ ff: URL, input: URL, output: URL, isGIF: Bool, filter: String,
+                        clipArgs: [String], duration: Double?, options o: ConversionOptions,
+                        notes: ConversionNotes, progress: @escaping ProgressHandler) async throws {
+        let baseIn = clipArgs + ["-i", input.path, "-map", "0:v:0"] + (isGIF ? [] : ["-map", "0:a:0?"])
+        let wantHardware: Bool
+        switch o.videoEncoderMode {
+        case .software: wantHardware = false
+        case .hardware, .auto: wantHardware = Self.supportsVideoToolbox(ff)
+        }
+
+        if wantHardware {
+            let vtQuality: Int
+            switch o.videoQuality {
+            case .high: vtQuality = 72
+            case .balanced: vtQuality = 60
+            case .small: vtQuality = 45
+            }
+            let hwArgs = baseIn + ["-vf", filter,
+                                   "-c:v", "h264_videotoolbox", "-q:v", String(vtQuality),
+                                   "-pix_fmt", "yuv420p",
+                                   "-c:a", "aac", "-b:a", "192k",
+                                   "-map_metadata", "0", "-movflags", "+faststart", output.path]
+            do {
+                try await runFFmpeg(ff, hwArgs, total: duration, stage: "硬件加速转 MP4", progress: progress)
+                return
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                try? FileManager.default.removeItem(at: output)
+                notes.add("VideoToolbox 硬件编码不可用，已自动回退到软件编码（x264）。")
+            }
+        }
+
+        let swArgs = baseIn + ["-vf", filter,
+                               "-c:v", "libx264", "-preset", "medium", "-crf", String(o.videoQuality.crf),
+                               "-pix_fmt", "yuv420p",
+                               "-c:a", "aac", "-b:a", "192k",
+                               "-map_metadata", "0", "-movflags", "+faststart", output.path]
+        try await runFFmpeg(ff, swArgs, total: duration, stage: "转换为 MP4", progress: progress)
     }
 
     /// 两遍编码精确控制 MP4 目标体积；保留音轨，超限时最多自动收紧码率重试 2 次。
@@ -293,5 +336,51 @@ public struct FFmpegEngine: ConversionEngine {
         let parts = text[range].dropFirst("Duration: ".count).split(separator: ":")
         guard parts.count == 3, let h = Double(parts[0]), let m = Double(parts[1]), let s = Double(parts[2]) else { return nil }
         return h * 3600 + m * 60 + s
+    }
+
+    /// 获取内置 FFmpeg 版本摘要（用于「关于格转」展示）
+    public static func versionSummary(_ ff: URL?) -> String {
+        guard let ff else { return "未检测到" }
+        let out = VideoToolboxCapability.runSync(ff, ["-version"])
+        let first = out.components(separatedBy: .newlines).first ?? ""
+        return first.isEmpty ? "FFmpeg（内置）" : first
+    }
+}
+
+private final class VideoToolboxCapability: @unchecked Sendable {
+    static let shared = VideoToolboxCapability()
+    private let lock = NSLock()
+    private var cache: [String: Bool] = [:]
+
+    func check(_ ff: URL) -> Bool {
+        lock.lock()
+        if let v = cache[ff.path] { lock.unlock(); return v }
+        lock.unlock()
+
+        let out = Self.runSync(ff, ["-hide_banner", "-encoders"])
+        let supported = out.contains("h264_videotoolbox")
+        lock.lock()
+        cache[ff.path] = supported
+        lock.unlock()
+        return supported
+    }
+
+    /// 使用 terminationHandler + DispatchSemaphore 同步读取短输出，绝不调用 waitUntilExit()
+    static func runSync(_ ff: URL, _ args: [String]) -> String {
+        let p = Process()
+        p.executableURL = ff
+        p.arguments = args
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        let sema = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in sema.signal() }
+        guard (try? p.run()) != nil else { return "" }
+        try? pipe.fileHandleForWriting.close()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        try? pipe.fileHandleForReading.close()
+        _ = sema.wait(timeout: .now() + 5)
+        return String(decoding: data, as: UTF8.self)
     }
 }
